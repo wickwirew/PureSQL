@@ -18,7 +18,7 @@ import CSQLite
 ///
 /// You **should not** be conforming any of your types to this directly.
 /// It will have no effect. For custom type conversion see `DatabasePrimitiveConvertible`
-public protocol DatabasePrimitive: RowDecodable {
+public protocol DatabasePrimitive: RowDecodable, FunctionResolvable {
     /// This value as an `ANY`
     var sqlAny: SQLAny? { get }
     
@@ -58,7 +58,9 @@ extension String: DatabasePrimitive {
             throw SQLError.columnIsNil(index)
         }
 
-        self = String(cString: ptr)
+        // Must be called after `sqlite3_column_text` so the length is of the UTF-8 text
+        let count = Int(sqlite3_column_bytes(cursor, index))
+        self = String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
     }
     
     @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
@@ -66,15 +68,17 @@ extension String: DatabasePrimitive {
             throw .unexpectedNil
         }
         
-        self = String(cString: ptr)
+        // Must be called after `sqlite3_value_text` so the length is of the UTF-8 text
+        let count = Int(sqlite3_value_bytes(value))
+        self = String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
     }
     
     @inlinable public func setResult(in context: OpaquePointer) {
-        sqlite3_result_text(context, self, -1, SQLITE_TRANSIENT)
+        sqlite3_result_text(context, self, Int32(utf8.count), SQLITE_TRANSIENT)
     }
 
     @inlinable public func bind(to statement: OpaquePointer, at index: Int32) throws(SQLError) {
-        sqlite3_bind_text(statement, index, self, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(statement, index, self, Int32(utf8.count), SQLITE_TRANSIENT)
     }
     
     @inlinable public init<Adapter: DatabaseValueAdapter>(
@@ -206,6 +210,8 @@ extension Data: DatabasePrimitive {
     
     @inlinable public var sqlAny: SQLAny? { .data(self) }
 }
+
+extension Optional: FunctionResolvable where Wrapped: DatabasePrimitive {}
 
 extension Optional: DatabasePrimitive where Wrapped: DatabasePrimitive {
     @inlinable public init(from cursor: OpaquePointer, at index: Int32) throws(SQLError) {

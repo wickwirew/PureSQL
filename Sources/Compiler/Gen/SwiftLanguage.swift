@@ -324,31 +324,18 @@ public struct SwiftLanguage: Language {
     }
 
     private func definition(for function: CustomFunction) {
-        let argumentCount = function.isVariadic ? "-1" : function.params.count.description
-        let lastIndex = function.params.count - 1
-        let arguments = function.params.indices.map { index in
-            function.isVariadic && index == lastIndex
-                ? "arguments.values(startingAt: \(index))"
-                : "arguments.value(at: \(index))"
-        }
-
         writer.write(
             line: "PureSQL.FunctionDefinition(name: \"", function.name,
-            "\", argumentCount: ", argumentCount,
-            ", isDeterministic: ", function.isDeterministic.description,
-            ") { arguments in"
+            "\", isDeterministic: ", function.isDeterministic.description,
+            ", ", function.name, "),"
         )
-        writer.indented {
-            writer.write(line: "try self.", function.name, "(", arguments.joined(separator: ", "), ")")
-        }
-        writer.write(line: "},")
     }
 
     private func closureType(for function: CustomFunction) -> String {
         let lastIndex = function.params.count - 1
         let params = function.params.enumerated().map { index, param in
             function.isVariadic && index == lastIndex
-                ? "[\(swiftType(for: param))]"
+                ? "borrowing PureSQL.VariadicArguments<\(swiftType(for: param))>"
                 : swiftType(for: param)
         }
 

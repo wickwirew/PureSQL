@@ -15,8 +15,18 @@ struct FunctionsTests {
         var description: String { "bad input" }
     }
 
-    let reverse = FunctionDefinition(name: "reverse", argumentCount: 1, isDeterministic: true) { arguments in
-        try String(arguments.value(at: 0, as: String.self).reversed())
+    let reverse = FunctionDefinition(name: "reverse", isDeterministic: true) { (value: String) in
+        String(value.reversed())
+    }
+
+    @Test func argumentCountComesFromParameters() {
+        let none = FunctionDefinition(name: "none") { 1 }
+        let two = FunctionDefinition(name: "two") { (a: Int, b: String?) in a }
+        let variadic = FunctionDefinition(name: "variadic") { (a: Int, rest: borrowing VariadicArguments<Int>) in a }
+
+        #expect(none.argumentCount == 0)
+        #expect(two.argumentCount == 2)
+        #expect(variadic.argumentCount == -1)
     }
 
     @Test func calledFromQuery() async throws {
@@ -84,9 +94,8 @@ struct FunctionsTests {
     }
 
     @Test func nullableArgumentsAndResult() async throws {
-        let orEmpty = FunctionDefinition(name: "or_empty", argumentCount: 1, isDeterministic: true) { arguments in
-            let value = try arguments.value(at: 0, as: String?.self)
-            return value == "" ? nil : value ?? ""
+        let orEmpty = FunctionDefinition(name: "or_empty", isDeterministic: true) { (value: String?) -> String? in
+            value == "" ? nil : value ?? ""
         }
         let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [orEmpty])
 
@@ -101,22 +110,68 @@ struct FunctionsTests {
     }
 
     @Test func variadicArguments() async throws {
-        let sum = FunctionDefinition(name: "sum_all", argumentCount: -1, isDeterministic: true) { arguments in
-            try arguments.values(startingAt: 0, as: Int.self).reduce(0, +)
+        let sum = FunctionDefinition(name: "sum_all", isDeterministic: true) { (values: borrowing VariadicArguments<Int>) in
+            var total = 0
+            try values.forEach { total += $0 }
+            return total
         }
         let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [sum])
 
-        let result = try await pool.begin(.read) { tx in
-            try Statement("SELECT sum_all(1, 2, 3, 4)", transaction: tx).fetchOne(of: Int.self)
+        let (all, none) = try await pool.begin(.read) { tx in
+            let all = try Statement("SELECT sum_all(1, 2, 3, 4)", transaction: tx).fetchOne(of: Int.self)
+            let none = try Statement("SELECT sum_all()", transaction: tx).fetchOne(of: Int.self)
+            return (all, none)
         }
 
-        #expect(result == 10)
+        #expect(all == 10)
+        #expect(none == 0)
+    }
+
+    @Test func variadicAfterFixedArguments() async throws {
+        let containsAny = FunctionDefinition(name: "contains_any") { (needle: String, haystack: borrowing VariadicArguments<String>) in
+            try haystack.first { $0 == needle } != nil ? 1 : 0
+        }
+        let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [containsAny])
+
+        let (found, missing, empty) = try await pool.begin(.read) { tx in
+            let found = try Statement("SELECT contains_any('b', 'a', 'b', 'c')", transaction: tx).fetchOne(of: Int.self)
+            let missing = try Statement("SELECT contains_any('z', 'a', 'b')", transaction: tx).fetchOne(of: Int.self)
+            let empty = try Statement("SELECT contains_any('z')", transaction: tx).fetchOne(of: Int.self)
+            return (found, missing, empty)
+        }
+
+        #expect(found == 1)
+        #expect(missing == 0)
+        #expect(empty == 0)
+    }
+
+    @Test func variadicOnlyDecodesWhatIsAccessed() async throws {
+        // The NULL would fail to decode as a non optional `Int` if it was reached
+        let first = FunctionDefinition(name: "first_of") { (values: borrowing VariadicArguments<Int>) in
+            try values[0]
+        }
+        let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [first])
+
+        let result = try await pool.begin(.read) { tx in
+            try Statement("SELECT first_of(7, NULL)", transaction: tx).fetchOne(of: Int.self)
+        }
+
+        #expect(result == 7)
+    }
+
+    @Test func stringsKeepEmbeddedNulAndUnicode() async throws {
+        let identity = FunctionDefinition(name: "identity") { (value: String) in value }
+        let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [identity])
+
+        let result = try await pool.begin(.read) { tx in
+            try Statement("SELECT identity('héllo 👋' || char(0) || 'after')", transaction: tx).fetchOne(of: String.self)
+        }
+
+        #expect(result == "héllo 👋\u{0}after")
     }
 
     @Test func allPrimitiveTypesRoundTrip() async throws {
-        let identity = FunctionDefinition(name: "identity", argumentCount: 1, isDeterministic: true) { arguments in
-            try arguments.value(at: 0, as: SQLAny.self)
-        }
+        let identity = FunctionDefinition(name: "identity", isDeterministic: true) { (value: SQLAny) in value }
         let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [identity])
 
         let values = try await pool.begin(.read) { tx in
@@ -132,7 +187,7 @@ struct FunctionsTests {
     }
 
     @Test func thrownErrorFailsTheQuery() async throws {
-        let fails = FunctionDefinition(name: "fails", argumentCount: 0, isDeterministic: false) { _ in
+        let fails = FunctionDefinition(name: "fails") { () throws -> Int in
             throw FunctionError()
         }
         let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [fails])

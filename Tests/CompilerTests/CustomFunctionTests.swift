@@ -157,12 +157,12 @@ struct CustomFunctionTests {
             struct Functions: PureSQL.Functions {
                 let levenshtein: @Sendable (String, String) throws -> Int
                 let nullable: @Sendable (String?) throws -> String?
-                let join_all: @Sendable (Int, [String]) throws -> String
+                let join_all: @Sendable (Int, borrowing PureSQL.VariadicArguments<String>) throws -> String
 
                 init(
                     levenshtein: @escaping @Sendable (String, String) throws -> Int,
                     nullable: @escaping @Sendable (String?) throws -> String?,
-                    join_all: @escaping @Sendable (Int, [String]) throws -> String
+                    join_all: @escaping @Sendable (Int, borrowing PureSQL.VariadicArguments<String>) throws -> String
                 ) {
                     self.levenshtein = levenshtein
                     self.nullable = nullable
@@ -171,15 +171,9 @@ struct CustomFunctionTests {
 
                 var definitions: [PureSQL.FunctionDefinition] {
                     [
-                        PureSQL.FunctionDefinition(name: "levenshtein", argumentCount: 2, isDeterministic: true) { arguments in
-                            try self.levenshtein(arguments.value(at: 0), arguments.value(at: 1))
-                        },
-                        PureSQL.FunctionDefinition(name: "nullable", argumentCount: 1, isDeterministic: false) { arguments in
-                            try self.nullable(arguments.value(at: 0))
-                        },
-                        PureSQL.FunctionDefinition(name: "join_all", argumentCount: -1, isDeterministic: false) { arguments in
-                            try self.join_all(arguments.value(at: 0), arguments.values(startingAt: 1))
-                        },
+                        PureSQL.FunctionDefinition(name: "levenshtein", isDeterministic: true, levenshtein),
+                        PureSQL.FunctionDefinition(name: "nullable", isDeterministic: false, nullable),
+                        PureSQL.FunctionDefinition(name: "join_all", isDeterministic: false, join_all),
                     ]
                 }
             }

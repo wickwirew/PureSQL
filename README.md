@@ -386,7 +386,8 @@ functions:
   - name: join_all
     params: [TEXT]
     returns: TEXT
-    # Optional. The last parameter can be repeated, it is passed to Swift as an array.
+    # Optional. The last parameter can be repeated. It is passed to Swift as a
+    # `VariadicArguments` that only decodes each value when accessed.
     variadic: true
 ```
 The names cannot match a builtin SQLite function. The implementations are passed in when opening the database
@@ -397,7 +398,11 @@ let database = try DB(
     functions: DB.Functions(
         levenshtein: { a, b in ... },
         shout: { $0?.uppercased() },
-        join_all: { $0.joined() }
+        join_all: { values in
+            var result = ""
+            try values.forEach { result += $0 }
+            return result
+        }
     )
 )
 ```
