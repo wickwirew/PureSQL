@@ -136,6 +136,25 @@ public struct CustomFunction: Codable, Sendable, Equatable {
         name.lowercased()[...]
     }
 
+    /// Custom functions can change, so make sure they are only used where that is safe
+    func usageDiagnostics(
+        in context: CompilationContext,
+        requiresDeterministic: Bool,
+        at location: SourceLocation
+    ) -> Diagnostics {
+        var diagnostics = Diagnostics()
+
+        if context == .migrations && !isAllowedInMigrations {
+            diagnostics.add(.customFunctionNotAllowedInMigrations(name, at: location))
+        }
+
+        if requiresDeterministic && !isDeterministic {
+            diagnostics.add(.customFunctionMustBeDeterministic(name, at: location))
+        }
+
+        return diagnostics
+    }
+
     func validate() throws(ValidationError) {
         guard let first = name.first,
               !first.isNumber,

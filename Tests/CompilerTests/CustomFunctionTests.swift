@@ -291,6 +291,33 @@ struct CustomFunctionTests {
         #expect(messages.isEmpty)
     }
 
+    @Test(arguments: [
+        "CREATE INDEX idx ON foo (bar COLLATE NOCASE);",
+        "CREATE INDEX idx ON foo (json_extract(bar, '$.x'));",
+        "CREATE INDEX idx ON foo (bar, dist DESC);",
+    ])
+    func indexExpressionsAreNotTypeChecked(source: String) {
+        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT, dist INTEGER);" + source, functions: [])
+        #expect(messages.isEmpty)
+    }
+
+    @Test(arguments: [
+        "CREATE INDEX idx ON foo (upper(lower_name(bar)));",
+        "CREATE INDEX idx ON foo ((lower_name(bar) || 'a'));",
+        "CREATE INDEX idx ON foo (CASE WHEN bar IS NULL THEN '' ELSE lower_name(bar) END);",
+        "CREATE INDEX idx ON foo (CAST(lower_name(bar) AS TEXT));",
+    ])
+    func nestedFunctionsInIndexAreChecked(source: String) {
+        let nonDeterministic = CustomFunction(name: "lower_name", params: [.text], returns: .text)
+
+        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT);" + source, functions: [nonDeterministic])
+
+        #expect(messages == [
+            "Function 'lower_name' cannot be used in migrations since its implementation can change but migrations cannot. Set 'allowInMigrations: true' on the function if it will never change",
+            "Function 'lower_name' must be deterministic to be used in an index, generated column or CHECK constraint. Set 'deterministic: true' on the function",
+        ])
+    }
+
     @Test func defaultDoesNotNeedToBeDeterministic() {
         let now = CustomFunction(name: "now_ms", params: [], returns: .integer, isAllowedInMigrations: true)
 

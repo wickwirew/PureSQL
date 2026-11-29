@@ -244,11 +244,19 @@ extension StmtTypeChecker: StmtSyntaxVisitor {
             diagnostics.add(.init("Index with name already exists", at: stmt.name.location))
         }
         
-        requiresDeterministic = true
+        var usageChecker = CustomFunctionUsageChecker(
+            schema: schema,
+            context: context,
+            requiresDeterministic: true
+        )
         
         for column in stmt.indexedColumns {
-            _ = typeCheck(column.expr)
+            usageChecker.check(column.expr)
         }
+        
+        diagnostics.merge(usageChecker.diagnostics)
+        
+        requiresDeterministic = true
         
         if let whereExpr = stmt.whereExpr {
             _ = typeCheck(whereExpr)

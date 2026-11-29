@@ -106,17 +106,6 @@ struct ExprTypeChecker {
         }
     }
     
-    /// Custom functions can change, so make sure they are only used where that is safe
-    private mutating func validateUsage(of function: CustomFunction, at location: SourceLocation) {
-        if context == .migrations && !function.isAllowedInMigrations {
-            diagnostics.add(.customFunctionNotAllowedInMigrations(function.name, at: location))
-        }
-        
-        if requiresDeterministic && !function.isDeterministic {
-            diagnostics.add(.customFunctionMustBeDeterministic(function.name, at: location))
-        }
-    }
-    
     /// Will instatiate the function's type scheme and perform any checks
     /// define by the function.
     private mutating func instanteAndCheck(
@@ -284,7 +273,11 @@ extension ExprTypeChecker: ExprSyntaxVisitor {
         let customFunction = schema.functions[expr.name.value.lowercased()[...]]
         
         if let customFunction {
-            validateUsage(of: customFunction, at: expr.name.location)
+            diagnostics.merge(customFunction.usageDiagnostics(
+                in: context,
+                requiresDeterministic: requiresDeterministic,
+                at: expr.name.location
+            ))
         }
         
         guard let fn = customFunction?.signature ?? env.resolve(function: expr.name.value) else {
