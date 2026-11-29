@@ -131,11 +131,31 @@ extension Diagnostic {
         return Diagnostic("Unexpected token \(kind), expected any of \(expected)", at: location)
     }
     
-    static func illegalStatement(
-        in context: String,
+    static func customFunctionNotAllowedInMigrations(
+        _ name: String,
         at location: SourceLocation
     ) -> Diagnostic {
-        return Diagnostic("Statement is not allowed in \(context)", at: location)
+        return Diagnostic(
+            "Function '\(name)' cannot be used in migrations since its implementation can change but migrations cannot. Set 'allowInMigrations: true' on the function if it will never change",
+            at: location
+        )
+    }
+    
+    static func customFunctionMustBeDeterministic(
+        _ name: String,
+        at location: SourceLocation
+    ) -> Diagnostic {
+        return Diagnostic(
+            "Function '\(name)' must be deterministic to be used in an index, generated column or CHECK constraint. Set 'deterministic: true' on the function",
+            at: location
+        )
+    }
+    
+    static func illegalStatement(
+        in context: CompilationContext,
+        at location: SourceLocation
+    ) -> Diagnostic {
+        return Diagnostic("Statement is not allowed in \(context.rawValue)", at: location)
     }
     
     static func alreadyHasPrimaryKey(

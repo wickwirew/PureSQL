@@ -15,7 +15,7 @@ public struct Compiler {
         compile(
             source: migration,
             validator: IsValidForMigrations(),
-            context: "migrations"
+            context: .migrations
         )
     }
     
@@ -23,7 +23,7 @@ public struct Compiler {
         compile(
             source: queries,
             validator: IsValidForQueries(),
-            context: "queries"
+            context: .queries
         )
     }
     
@@ -36,7 +36,7 @@ public struct Compiler {
         var (stmts, diagnostics) = compile(
             source: query,
             validator: IsValidForQueries(),
-            context: "queries"
+            context: .queries
         )
         
         guard let stmt = stmts.first else {
@@ -59,14 +59,14 @@ public struct Compiler {
     mutating func compile<Validator>(
         source: String,
         validator: Validator,
-        context: String
+        context: CompilationContext
     ) -> ([Statement], Diagnostics)
         where Validator: StmtSyntaxVisitor, Validator.StmtOutput == Bool
     {
         var stmts: [Statement] = []
         var diagnostics = Diagnostics()
         var validator = validator
-        var compiler = CompilerWithSource(schema: schema, source: source, pragmas: pragmas)
+        var compiler = CompilerWithSource(schema: schema, source: source, pragmas: pragmas, context: context)
         
         let (stmtSyntaxes, parsingDiags) = Parsers.parse(source: source)
         diagnostics.merge(parsingDiags)
@@ -100,6 +100,7 @@ private struct CompilerWithSource {
     var schema: Schema
     let source: String
     var pragmas: PragmaAnalyzer
+    let context: CompilationContext
     
     /// Just performs type checking.
     private mutating func typeCheck<S: StmtSyntax>(
@@ -108,7 +109,7 @@ private struct CompilerWithSource {
     ) -> (Statement, Diagnostics) {
         // Calculating the statement signature will type check it.
         // We can just ignore the output
-        var typeChecker = StmtTypeChecker(schema: schema, pragmas: pragmas.puresqlPragmas)
+        var typeChecker = StmtTypeChecker(schema: schema, pragmas: pragmas.puresqlPragmas, context: context)
         let (parameters, type) = typeChecker.signature(for: stmt)
         
         // Note: Make sure to pass env from type checker to make sure all is imported

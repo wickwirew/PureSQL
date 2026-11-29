@@ -127,7 +127,7 @@ func checkSchema(
             let (_, diags) = compiler.compile(
                 source: contents,
                 validator: IsAlwaysValid(),
-                context: "tests"
+                context: .queries
             )
             return (Array(compiler.schema.tables.values), diags)
         },
@@ -152,7 +152,7 @@ func checkQueries(
             let (stmts, diags) = compiler.compile(
                 source: contents,
                 validator: IsAlwaysValid(),
-                context: "tests"
+                context: .queries
             )
             
             var isQuery = IsValidForQueries()
@@ -222,7 +222,7 @@ func checkErrors(
             let (_, d) = compiler.compile(
                 source: contents,
                 validator: IsAlwaysValid(),
-                context: "tests"
+                context: .queries
             )
             
             return d.map(\.message)

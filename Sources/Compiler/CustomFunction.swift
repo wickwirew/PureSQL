@@ -18,6 +18,9 @@ public struct CustomFunction: Codable, Sendable, Equatable {
     public let isDeterministic: Bool
     /// Whether the last parameter can be repeated indefinitely.
     public let isVariadic: Bool
+    /// Whether it can be called from migrations. Once it is, the
+    /// function should never change or be removed.
+    public let isAllowedInMigrations: Bool
 
     /// A SQLite storage type with an optional `?` suffix for nullability. e.g. `TEXT?`
     public struct TypeName: Codable, Sendable, Equatable, CustomStringConvertible {
@@ -90,6 +93,7 @@ public struct CustomFunction: Codable, Sendable, Equatable {
         case returns
         case isDeterministic = "deterministic"
         case isVariadic = "variadic"
+        case isAllowedInMigrations = "allowInMigrations"
     }
 
     public init(
@@ -97,13 +101,15 @@ public struct CustomFunction: Codable, Sendable, Equatable {
         params: [TypeName],
         returns: TypeName,
         isDeterministic: Bool = false,
-        isVariadic: Bool = false
+        isVariadic: Bool = false,
+        isAllowedInMigrations: Bool = false
     ) {
         self.name = name
         self.params = params
         self.returns = returns
         self.isDeterministic = isDeterministic
         self.isVariadic = isVariadic
+        self.isAllowedInMigrations = isAllowedInMigrations
     }
 
     public init(from decoder: any Decoder) throws {
@@ -113,6 +119,7 @@ public struct CustomFunction: Codable, Sendable, Equatable {
         self.returns = try container.decode(TypeName.self, forKey: .returns)
         self.isDeterministic = try container.decodeIfPresent(Bool.self, forKey: .isDeterministic) ?? false
         self.isVariadic = try container.decodeIfPresent(Bool.self, forKey: .isVariadic) ?? false
+        self.isAllowedInMigrations = try container.decodeIfPresent(Bool.self, forKey: .isAllowedInMigrations) ?? false
     }
 
     /// The type signature used during type checking

@@ -241,7 +241,8 @@ class TypeCheckerTests: XCTestCase {
             env: scope,
             schema: Schema(),
             ctes: [:],
-            pragmas: []
+            pragmas: [],
+            context: .queries
         )
         var nameInferrer = NameInferrer()
         let type = exprTypeChecker.typeCheck(expr)

@@ -195,6 +195,118 @@ struct CustomFunctionTests {
         #expect(!output.contains("Functions"))
     }
 
+    @Test func notAllowedInMigrationsByDefault() {
+        let messages = migrationDiagnostics(
+            "CREATE TABLE foo (bar TEXT, dist INTEGER); UPDATE foo SET dist = levenshtein(bar, 'a');",
+            functions: [levenshtein]
+        )
+
+        #expect(messages == [
+            "Function 'levenshtein' cannot be used in migrations since its implementation can change but migrations cannot. Set 'allowInMigrations: true' on the function if it will never change",
+        ])
+    }
+
+    @Test(arguments: [
+        "CREATE TRIGGER t AFTER INSERT ON foo BEGIN UPDATE foo SET dist = levenshtein(bar, 'a'); END;",
+        "CREATE VIEW v AS SELECT levenshtein(bar, 'a') AS d FROM foo;",
+    ])
+    func notAllowedInSchemaDefinedInMigrations(source: String) {
+        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT, dist INTEGER);" + source, functions: [levenshtein])
+        #expect(messages.count == 1)
+        #expect(messages.first?.contains("cannot be used in migrations") == true)
+    }
+
+    @Test func allowedInMigrationsWhenOptedIn() {
+        let function = CustomFunction(
+            name: "levenshtein",
+            params: [.text, .text],
+            returns: .integer,
+            isAllowedInMigrations: true
+        )
+
+        let messages = migrationDiagnostics(
+            "CREATE TABLE foo (bar TEXT, dist INTEGER); UPDATE foo SET dist = levenshtein(bar, 'a');",
+            functions: [function]
+        )
+
+        #expect(messages.isEmpty)
+    }
+
+    @Test func allowedInQueries() throws {
+        var compiler = Compiler()
+        try compiler.schema.add(function: levenshtein)
+        _ = compiler.compile(migration: "CREATE TABLE foo (bar TEXT);")
+
+        let (_, diagnostics) = compiler.compile(queries: "SELECT levenshtein(bar, 'a') FROM foo;")
+
+        #expect(diagnostics.isEmpty)
+    }
+
+    @Test(arguments: [
+        "CREATE INDEX idx ON foo (lower_name(bar));",
+        "CREATE INDEX idx ON foo (bar) WHERE lower_name(bar) = 'a';",
+        "CREATE TABLE baz (qux TEXT GENERATED ALWAYS AS (lower_name('a')));",
+        "CREATE TABLE baz (qux TEXT CHECK (lower_name(qux) = 'a'));",
+        "CREATE TABLE baz (qux TEXT, CHECK (lower_name(qux) = 'a'));",
+    ])
+    func mustBeDeterministic(source: String) {
+        let nonDeterministic = CustomFunction(
+            name: "lower_name",
+            params: [.text],
+            returns: .text,
+            isAllowedInMigrations: true
+        )
+
+        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT);" + source, functions: [nonDeterministic])
+
+        #expect(messages == [
+            "Function 'lower_name' must be deterministic to be used in an index, generated column or CHECK constraint. Set 'deterministic: true' on the function",
+        ])
+    }
+
+    @Test(arguments: [
+        "CREATE INDEX idx ON foo (lower_name(bar));",
+        "CREATE INDEX idx ON foo (bar) WHERE lower_name(bar) = 'a';",
+        "CREATE TABLE baz (qux TEXT GENERATED ALWAYS AS (lower_name('a')));",
+        "CREATE TABLE baz (qux TEXT CHECK (lower_name(qux) = 'a'));",
+        "CREATE TABLE baz (qux TEXT, CHECK (lower_name(qux) = 'a'));",
+    ])
+    func deterministicIsAllowedEverywhere(source: String) {
+        let deterministic = CustomFunction(
+            name: "lower_name",
+            params: [.text],
+            returns: .text,
+            isDeterministic: true,
+            isAllowedInMigrations: true
+        )
+
+        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT);" + source, functions: [deterministic])
+
+        #expect(messages.isEmpty)
+    }
+
+    @Test func defaultDoesNotNeedToBeDeterministic() {
+        let now = CustomFunction(name: "now_ms", params: [], returns: .integer, isAllowedInMigrations: true)
+
+        let messages = migrationDiagnostics(
+            "CREATE TABLE foo (created INTEGER DEFAULT (now_ms()));",
+            functions: [now]
+        )
+
+        #expect(messages.isEmpty)
+    }
+
+    @Test func decodesAllowInMigrations() throws {
+        let yaml = """
+        name: foo
+        returns: TEXT
+        allowInMigrations: true
+        """
+
+        let function = try YAMLDecoder().decode(CustomFunction.self, from: yaml)
+        #expect(function.isAllowedInMigrations)
+    }
+
     struct Result {
         let type: Type
         let parameterTypes: [Type]
@@ -217,7 +329,8 @@ struct CustomFunctionTests {
             env: Environment(),
             schema: schema,
             ctes: [:],
-            pragmas: []
+            pragmas: [],
+            context: .queries
         )
         let type = typeChecker.typeCheck(expr)
         let parameterTypes = typeChecker.inferenceState
@@ -230,6 +343,16 @@ struct CustomFunctionTests {
             parameterTypes: parameterTypes,
             diagnostics: typeChecker.diagnostics.merging(typeChecker.inferenceState.diagnostics)
         )
+    }
+
+    private func migrationDiagnostics(_ source: String, functions: [CustomFunction]) -> [String] {
+        var compiler = Compiler()
+
+        for function in functions {
+            #expect(throws: Never.self) { try compiler.schema.add(function: function) }
+        }
+
+        return compiler.compile(migration: source).1.map(\.message)
     }
 
     /// Strips indentation and blank lines so the comparison only checks the content

@@ -377,8 +377,11 @@ functions:
   - name: levenshtein
     params: [TEXT, TEXT]
     returns: INTEGER
-    # Optional. Same input always gives the same output. Lets SQLite use it in indexes.
+    # Optional. Same input always gives the same output. Required to use it in an
+    # index, generated column or CHECK constraint.
     deterministic: true
+    # Optional. Allows it to be called from migrations, see below.
+    allowInMigrations: true
   - name: shout
     # A trailing `?` makes the value nullable
     params: [TEXT?]
@@ -391,7 +394,7 @@ functions:
     variadic: true
 ```
 The names cannot match a builtin SQLite function. The implementations are passed in when opening the database
-through the generated `Functions` struct. They are registered on every connection before migrations run so triggers and views can use them too.
+through the generated `Functions` struct, and are registered on every connection.
 ```swift
 let database = try DB(
     path: "path/to/db.sqlite",
@@ -407,6 +410,15 @@ let database = try DB(
 )
 ```
 > Custom functions are not supported by the `@Database` macro.
+
+#### Using Functions in Migrations
+By default functions can only be called from queries. A function's implementation can change but migrations cannot.
+A migration that ran with an old version of the function would leave existing users with different data than a fresh
+install, and triggers, views and indexes keep referencing the function forever.
+
+Set `allowInMigrations: true` to opt in. Once a migration uses the function, treat it as frozen. Never change its
+behavior or remove it. If you need different behavior add a new function, e.g. `levenshtein_v2`, and a new migration.
+Index expressions, generated columns and `CHECK` constraints also require `deterministic: true`.
 
 ## Dependency Injection
 > TL;DR Avoid the repository pattern, inject queries.

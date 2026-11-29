@@ -36,20 +36,29 @@ struct StmtTypeChecker {
     /// Its a `Set` to not bring in duplicates
     private(set) var usedTableNames: Set<Substring> = []
     
+    /// Set while checking expressions SQLite requires to be deterministic.
+    /// e.g. index expressions, generated columns and CHECK constraints
+    private var requiresDeterministic: Bool
+    
     private let pragmas: PureSQLPragmas
+    private let context: CompilationContext
     
     init(
         env: Environment = Environment(),
         schema: Schema,
         ctes: [Substring: Table] = [:],
         inferenceState: InferenceState = InferenceState(),
-        pragmas: PureSQLPragmas
+        pragmas: PureSQLPragmas,
+        context: CompilationContext,
+        requiresDeterministic: Bool = false
     ) {
         self.env = env
         self.schema = schema
         self.ctes = ctes
         self.inferenceState = inferenceState
         self.pragmas = pragmas
+        self.context = context
+        self.requiresDeterministic = requiresDeterministic
     }
     
     /// All diagnostics emitted during type checking of the statement.
@@ -70,7 +79,9 @@ struct StmtTypeChecker {
             env: env,
             schema: schema,
             ctes: ctes,
-            pragmas: pragmas
+            pragmas: pragmas,
+            context: context,
+            requiresDeterministic: requiresDeterministic
         )
         let type = exprTypeChecker.typeCheck(expr)
         let name = nameInferrer.infer(expr)
@@ -233,9 +244,17 @@ extension StmtTypeChecker: StmtSyntaxVisitor {
             diagnostics.add(.init("Index with name already exists", at: stmt.name.location))
         }
         
+        requiresDeterministic = true
+        
+        for column in stmt.indexedColumns {
+            _ = typeCheck(column.expr)
+        }
+        
         if let whereExpr = stmt.whereExpr {
             _ = typeCheck(whereExpr)
         }
+        
+        requiresDeterministic = false
         
         schema[index: name] = Index(name: name, table: table.name)
         
@@ -1319,6 +1338,7 @@ extension StmtTypeChecker {
                 isNotNullable = true
             case let .check(expr):
                 inNewEnvironment { typeChecker in
+                    typeChecker.requiresDeterministic = true
                     typeChecker.env.import(columns: tableColumns)
                     // Technically this could be incorrect if the check
                     // comes before the not null. But it'll do.
@@ -1354,6 +1374,7 @@ extension StmtTypeChecker {
                 }
             case let .generated(expr, _):
                 inNewEnvironment { typeChecker in
+                    typeChecker.requiresDeterministic = true
                     typeChecker.env.import(columns: tableColumns)
                     _ = typeChecker.typeCheck(expr)
                 }
@@ -1457,6 +1478,7 @@ extension StmtTypeChecker {
             switch constraint.kind {
             case let .check(expr):
                 inNewEnvironment { typeChecker in
+                    typeChecker.requiresDeterministic = true
                     typeChecker.env.import(columns: columns)
                     _ = typeChecker.typeCheck(expr)
                 }

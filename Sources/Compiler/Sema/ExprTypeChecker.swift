@@ -24,19 +24,26 @@ struct ExprTypeChecker {
     private(set) var usedTableNames: Set<Substring> = []
     
     private let pragmas: PureSQLPragmas
+    private let context: CompilationContext
+    /// Whether any function called must be deterministic
+    private let requiresDeterministic: Bool
     
     init(
         inferenceState: InferenceState,
         env: Environment,
         schema: Schema,
         ctes: [Substring: Table],
-        pragmas: PureSQLPragmas
+        pragmas: PureSQLPragmas,
+        context: CompilationContext,
+        requiresDeterministic: Bool = false
     ) {
         self.inferenceState = inferenceState
         self.env = env
         self.schema = schema
         self.ctes = ctes
         self.pragmas = pragmas
+        self.context = context
+        self.requiresDeterministic = requiresDeterministic
     }
 
     mutating func typeCheck(_ expr: any ExprSyntax) -> Type {
@@ -60,7 +67,9 @@ struct ExprTypeChecker {
             schema: schema,
             ctes: ctes,
             inferenceState: inferenceState,
-            pragmas: pragmas
+            pragmas: pragmas,
+            context: context,
+            requiresDeterministic: requiresDeterministic
         )
         let signature = typeChecker.signature(for: select)
         let type: Type = .row(.fixed(signature.output.allColumns.map(\.value.type)))
@@ -94,6 +103,17 @@ struct ExprTypeChecker {
         case let .schemaDoesNotExist(schema):
             diagnostics.add(.schemaDoesNotExist(schema, at: location))
             return nil
+        }
+    }
+    
+    /// Custom functions can change, so make sure they are only used where that is safe
+    private mutating func validateUsage(of function: CustomFunction, at location: SourceLocation) {
+        if context == .migrations && !function.isAllowedInMigrations {
+            diagnostics.add(.customFunctionNotAllowedInMigrations(function.name, at: location))
+        }
+        
+        if requiresDeterministic && !function.isDeterministic {
+            diagnostics.add(.customFunctionMustBeDeterministic(function.name, at: location))
         }
     }
     
@@ -261,9 +281,13 @@ extension ExprTypeChecker: ExprSyntaxVisitor {
     mutating func visit(_ expr: FunctionExprSyntax) -> Type {
         let argTys = typeCheck(expr.args)
         
-        let customFunction = schema.functions[expr.name.value.lowercased()[...]]?.signature
+        let customFunction = schema.functions[expr.name.value.lowercased()[...]]
         
-        guard let fn = customFunction ?? env.resolve(function: expr.name.value) else {
+        if let customFunction {
+            validateUsage(of: customFunction, at: expr.name.location)
+        }
+        
+        guard let fn = customFunction?.signature ?? env.resolve(function: expr.name.value) else {
             diagnostics.add(.init("No such function '\(expr.name)' exits", at: expr.location))
             return .error
         }
