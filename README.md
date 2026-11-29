@@ -389,7 +389,7 @@ functions:
   - name: join_all
     params: [TEXT]
     returns: TEXT
-    # Optional. The last parameter can be repeated. It is passed to Swift as a
+    # Optional. The last parameter can be repeated one or more times. It is passed to Swift as a
     # `VariadicArguments` that only decodes each value when accessed.
     variadic: true
 ```

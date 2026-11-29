@@ -96,6 +96,32 @@ struct CustomFunctionTests {
         }
     }
 
+    @Test(arguments: ["self", "definitions"])
+    func reservedNames(name: String) {
+        var schema = Schema()
+        #expect(throws: CustomFunction.ValidationError.reservedName(name)) {
+            try schema.add(function: CustomFunction(name: name, params: [], returns: .text))
+        }
+    }
+
+    @Test func keywordNamesAreEscaped() throws {
+        var compiler = Compiler()
+        try compiler.schema.add(function: CustomFunction(name: "default", params: [.text], returns: .text))
+        try compiler.schema.add(function: CustomFunction(name: "plain", params: [.text], returns: .text))
+
+        let output = try SwiftLanguage(options: GenerationOptions(databaseName: "DB")).generate(
+            migrations: [],
+            queries: [],
+            schema: compiler.schema
+        )
+
+        #expect(output.contains("let `default`: @Sendable (String) throws -> String"))
+        #expect(output.contains("`default`: @escaping @Sendable (String) throws -> String"))
+        #expect(output.contains("self.`default` = `default`"))
+        #expect(output.contains("PureSQL.FunctionDefinition(name: \"default\", isDeterministic: false, `default`)"))
+        #expect(output.contains("let plain: @Sendable (String) throws -> String"))
+    }
+
     @Test func variadicNeedsParameters() {
         var schema = Schema()
         #expect(throws: CustomFunction.ValidationError.variadicWithoutParameters("empty")) {

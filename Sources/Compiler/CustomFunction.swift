@@ -69,6 +69,7 @@ public struct CustomFunction: Codable, Sendable, Equatable {
 
     public enum ValidationError: Error, CustomStringConvertible, Equatable {
         case invalidName(String)
+        case reservedName(String)
         case duplicate(String)
         case shadowsBuiltin(String)
         case variadicWithoutParameters(String)
@@ -77,6 +78,8 @@ public struct CustomFunction: Codable, Sendable, Equatable {
             switch self {
             case .invalidName(let name):
                 "Function name '\(name)' must only contain letters, numbers and underscores and cannot start with a number"
+            case .reservedName(let name):
+                "Function name '\(name)' is reserved by the generated Swift code"
             case .duplicate(let name):
                 "Function '\(name)' is defined more than once"
             case .shadowsBuiltin(let name):
@@ -95,6 +98,9 @@ public struct CustomFunction: Codable, Sendable, Equatable {
         case isVariadic = "variadic"
         case isAllowedInMigrations = "allowInMigrations"
     }
+
+    /// Names that would produce invalid Swift in the generated `Functions` struct, even escaped
+    private static let reservedNames: Set<String> = ["self", "definitions"]
 
     public init(
         name: String,
@@ -186,6 +192,10 @@ public struct CustomFunction: Codable, Sendable, Equatable {
               !first.isNumber,
               name.allSatisfy(identifierCharacters.contains) else {
             throw .invalidName(name)
+        }
+
+        guard !Self.reservedNames.contains(name) else {
+            throw .reservedName(name)
         }
 
         guard Builtins.functions[lookupName] == nil else {
