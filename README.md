@@ -374,9 +374,9 @@ SQLite lets you define your own functions in Swift and call them from SQL, which
 Declare each function's signature in the `puresql.yaml` so the compiler can type check calls to it.
 ```yaml
 functions:
-  - name: levenshtein
-    params: [TEXT, TEXT]
-    returns: INTEGER
+  - name: slugify
+    params: [TEXT]
+    returns: TEXT
     # Optional. Same input always gives the same output. Required to use it in an
     # index, generated column or CHECK constraint.
     deterministic: true
@@ -399,7 +399,11 @@ through the generated `Functions` struct, and are registered on every connection
 let database = try DB(
     path: "path/to/db.sqlite",
     functions: DB.Functions(
-        levenshtein: { a, b in ... },
+        slugify: { text in
+            text.lowercased()
+                .split { !$0.isLetter && !$0.isNumber }
+                .joined(separator: "-")
+        },
         shout: { $0?.uppercased() },
         join_all: { values in
             var result = ""
@@ -426,7 +430,7 @@ A migration that ran with an old version of the function would leave existing us
 install, and triggers, views and indexes keep referencing the function forever.
 
 Set `allowInMigrations: true` to opt in. Once a migration uses the function, treat it as frozen. Never change its
-behavior or remove it. If you need different behavior add a new function, e.g. `levenshtein_v2`, and a new migration.
+behavior or remove it. If you need different behavior add a new function, e.g. `slugify_v2`, and a new migration.
 Index expressions, generated columns and `CHECK` constraints also require `deterministic: true`.
 
 ## Dependency Injection
