@@ -278,6 +278,7 @@ extension ExprTypeChecker: ExprSyntaxVisitor {
                 requiresDeterministic: requiresDeterministic,
                 at: expr.name.location
             ))
+            diagnostics.merge(customFunction.nullabilityDiagnostics(arguments: expr.args, types: argTys))
         }
         
         guard let fn = customFunction?.signature ?? env.resolve(function: expr.name.value) else {

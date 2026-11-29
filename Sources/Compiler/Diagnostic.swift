@@ -151,6 +151,17 @@ extension Diagnostic {
         )
     }
     
+    static func customFunctionArgumentMayBeNull(
+        _ name: String,
+        param: CustomFunction.TypeName,
+        at location: SourceLocation
+    ) -> Diagnostic {
+        return Diagnostic(
+            "Argument may be NULL but '\(name)' expects '\(param)'. Use 'coalesce' or make the parameter optional ('\(param)?')",
+            at: location
+        )
+    }
+    
     static func illegalStatement(
         in context: CompilationContext,
         at location: SourceLocation

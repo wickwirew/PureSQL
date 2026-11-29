@@ -411,6 +411,15 @@ let database = try DB(
 ```
 > Custom functions are not supported by the `@Database` macro.
 
+#### NULL Values
+A parameter without a `?` cannot be given anything that might be `NULL`, like a nullable column. That is a
+compile error. Wrap the argument in `coalesce` or make the parameter optional, e.g. `TEXT?`.
+
+At runtime a `NULL` can still sneak in from places the compiler can't know about, like hand written SQL.
+Rather than failing, it follows SQLite's own conversion and passes a default value: `0`, `0.0`, `""` or empty
+`Data`. The same applies when a `NULL` is read from a column into a non optional type. `ANY` has no
+sensible default so it will still throw.
+
 #### Using Functions in Migrations
 By default functions can only be called from queries. A function's implementation can change but migrations cannot.
 A migration that ran with an old version of the function would leave existing users with different data than a fresh

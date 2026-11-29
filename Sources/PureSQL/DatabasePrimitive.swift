@@ -53,9 +53,11 @@ public extension DatabasePrimitive {
 }
 
 extension String: DatabasePrimitive {
+    /// A `NULL` will be decoded as an empty string, matching SQLite's own conversion.
     @inlinable public init(from cursor: OpaquePointer, at index: Int32) throws(SQLError) {
         guard let ptr = sqlite3_column_text(cursor, index) else {
-            throw SQLError.columnIsNil(index)
+            self = ""
+            return
         }
 
         // Must be called after `sqlite3_column_text` so the length is of the UTF-8 text
@@ -63,9 +65,11 @@ extension String: DatabasePrimitive {
         self = String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
     }
     
+    /// A `NULL` will be decoded as an empty string, matching SQLite's own conversion.
     @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
-        guard sqlite3_value_type(value) != SQLITE_NULL, let ptr = sqlite3_value_text(value) else {
-            throw .unexpectedNil
+        guard let ptr = sqlite3_value_text(value) else {
+            self = ""
+            return
         }
         
         // Must be called after `sqlite3_value_text` so the length is of the UTF-8 text
@@ -103,7 +107,7 @@ extension Int: DatabasePrimitive {
     }
     
     @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
-        guard sqlite3_value_type(value) != SQLITE_NULL else { throw .unexpectedNil }
+        // SQLite gives 0 for `NULL`
         self = Int(sqlite3_value_int64(value))
     }
     
@@ -137,7 +141,7 @@ extension Double: DatabasePrimitive {
     }
     
     @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
-        guard sqlite3_value_type(value) != SQLITE_NULL else { throw .unexpectedNil }
+        // SQLite gives 0.0 for `NULL`
         self = sqlite3_value_double(value)
     }
     
@@ -166,21 +170,26 @@ extension Double: DatabasePrimitive {
 }
 
 extension Data: DatabasePrimitive {
+    /// A `NULL` or zero length blob will be decoded as empty data.
     @inlinable public init(from cursor: OpaquePointer, at index: Int32) throws(SQLError) {
-        let count = Int(sqlite3_column_bytes(cursor, index))
-        self = Data(bytes: sqlite3_column_blob(cursor, index), count: count)
-    }
-    
-    @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
-        guard sqlite3_value_type(value) != SQLITE_NULL else { throw .unexpectedNil }
-        let count = Int(sqlite3_value_bytes(value))
-        
-        guard count > 0, let bytes = sqlite3_value_blob(value) else {
+        // Must get the blob before the length
+        guard let bytes = sqlite3_column_blob(cursor, index) else {
             self = Data()
             return
         }
         
-        self = Data(bytes: bytes, count: count)
+        self = Data(bytes: bytes, count: Int(sqlite3_column_bytes(cursor, index)))
+    }
+    
+    /// A `NULL` or zero length blob will be decoded as empty data.
+    @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
+        // Must get the blob before the length
+        guard let bytes = sqlite3_value_blob(value) else {
+            self = Data()
+            return
+        }
+        
+        self = Data(bytes: bytes, count: Int(sqlite3_value_bytes(value)))
     }
     
     @inlinable public func setResult(in context: OpaquePointer) {

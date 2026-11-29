@@ -146,8 +146,8 @@ struct FunctionsTests {
     }
 
     @Test func variadicOnlyDecodesWhatIsAccessed() async throws {
-        // The NULL would fail to decode as a non optional `Int` if it was reached
-        let first = FunctionDefinition(name: "first_of") { (values: borrowing VariadicArguments<Int>) in
+        // `SQLAny` cannot decode a NULL so it would throw if it was reached
+        let first = FunctionDefinition(name: "first_of") { (values: borrowing VariadicArguments<SQLAny>) in
             try values[0]
         }
         let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [first])
@@ -157,6 +157,30 @@ struct FunctionsTests {
         }
 
         #expect(result == 7)
+    }
+
+    @Test func nullForNonOptionalArgumentsIsADefaultValue() async throws {
+        let describe = FunctionDefinition(name: "describe") { (int: Int, double: Double, string: String, data: Data) in
+            "\(int)|\(double)|\(string)|\(data.count)"
+        }
+        let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [describe])
+
+        let result = try await pool.begin(.read) { tx in
+            try Statement("SELECT describe(NULL, NULL, NULL, NULL)", transaction: tx).fetchOne(of: String.self)
+        }
+
+        #expect(result == "0|0.0||0")
+    }
+
+    @Test func emptyBlobArgumentIsEmptyData() async throws {
+        let count = FunctionDefinition(name: "byte_count") { (data: Data) in data.count }
+        let pool = try ConnectionPool(path: ":memory:", limit: 1, migrations: [], functions: [count])
+
+        let result = try await pool.begin(.read) { tx in
+            try Statement("SELECT byte_count(x'')", transaction: tx).fetchOne(of: Int.self)
+        }
+
+        #expect(result == 0)
     }
 
     @Test func stringsKeepEmbeddedNulAndUnicode() async throws {

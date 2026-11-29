@@ -155,6 +155,32 @@ public struct CustomFunction: Codable, Sendable, Equatable {
         return diagnostics
     }
 
+    /// Non optional parameters cannot be given a value that might be `NULL`.
+    /// At runtime a `NULL` is converted to a default value, so this keeps
+    /// that from silently happening for any SQL we compiled.
+    func nullabilityDiagnostics(
+        arguments: [any ExprSyntax],
+        types: [Type]
+    ) -> Diagnostics {
+        var diagnostics = Diagnostics()
+
+        for (index, (argument, type)) in zip(arguments, types).enumerated() {
+            guard type.isOptional, let param = param(at: index), !param.isOptional else { continue }
+            diagnostics.add(.customFunctionArgumentMayBeNull(name, param: param, at: argument.location))
+        }
+
+        return diagnostics
+    }
+
+    /// The parameter the argument at the `index` is passed to
+    private func param(at index: Int) -> TypeName? {
+        if index < params.count {
+            return params[index]
+        }
+
+        return isVariadic ? params.last : nil
+    }
+
     func validate() throws(ValidationError) {
         guard let first = name.first,
               !first.isNumber,

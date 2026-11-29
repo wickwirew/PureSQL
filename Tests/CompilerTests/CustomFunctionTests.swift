@@ -146,7 +146,7 @@ struct CustomFunctionTests {
         try compiler.schema.add(function: nullable)
         try compiler.schema.add(function: joinAll)
 
-        let (migrations, migrationDiagnostics) = compiler.compile(migration: "CREATE TABLE foo (bar TEXT);")
+        let (migrations, migrationDiagnostics) = compiler.compile(migration: "CREATE TABLE foo (bar TEXT NOT NULL);")
         let (queries, queryDiagnostics) = compiler.compile(
             queries: "distance: SELECT levenshtein(bar, ?) AS distance FROM foo;"
         )
@@ -203,7 +203,7 @@ struct CustomFunctionTests {
 
     @Test func notAllowedInMigrationsByDefault() {
         let messages = migrationDiagnostics(
-            "CREATE TABLE foo (bar TEXT, dist INTEGER); UPDATE foo SET dist = levenshtein(bar, 'a');",
+            "CREATE TABLE foo (bar TEXT NOT NULL, dist INTEGER); UPDATE foo SET dist = levenshtein(bar, 'a');",
             functions: [levenshtein]
         )
 
@@ -217,7 +217,7 @@ struct CustomFunctionTests {
         "CREATE VIEW v AS SELECT levenshtein(bar, 'a') AS d FROM foo;",
     ])
     func notAllowedInSchemaDefinedInMigrations(source: String) {
-        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT, dist INTEGER);" + source, functions: [levenshtein])
+        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT NOT NULL, dist INTEGER);" + source, functions: [levenshtein])
         #expect(messages.count == 1)
         #expect(messages.first?.contains("cannot be used in migrations") == true)
     }
@@ -231,7 +231,7 @@ struct CustomFunctionTests {
         )
 
         let messages = migrationDiagnostics(
-            "CREATE TABLE foo (bar TEXT, dist INTEGER); UPDATE foo SET dist = levenshtein(bar, 'a');",
+            "CREATE TABLE foo (bar TEXT NOT NULL, dist INTEGER); UPDATE foo SET dist = levenshtein(bar, 'a');",
             functions: [function]
         )
 
@@ -241,7 +241,7 @@ struct CustomFunctionTests {
     @Test func allowedInQueries() throws {
         var compiler = Compiler()
         try compiler.schema.add(function: levenshtein)
-        _ = compiler.compile(migration: "CREATE TABLE foo (bar TEXT);")
+        _ = compiler.compile(migration: "CREATE TABLE foo (bar TEXT NOT NULL);")
 
         let (_, diagnostics) = compiler.compile(queries: "SELECT levenshtein(bar, 'a') FROM foo;")
 
@@ -252,8 +252,8 @@ struct CustomFunctionTests {
         "CREATE INDEX idx ON foo (lower_name(bar));",
         "CREATE INDEX idx ON foo (bar) WHERE lower_name(bar) = 'a';",
         "CREATE TABLE baz (qux TEXT GENERATED ALWAYS AS (lower_name('a')));",
-        "CREATE TABLE baz (qux TEXT CHECK (lower_name(qux) = 'a'));",
-        "CREATE TABLE baz (qux TEXT, CHECK (lower_name(qux) = 'a'));",
+        "CREATE TABLE baz (qux TEXT NOT NULL CHECK (lower_name(qux) = 'a'));",
+        "CREATE TABLE baz (qux TEXT NOT NULL, CHECK (lower_name(qux) = 'a'));",
     ])
     func mustBeDeterministic(source: String) {
         let nonDeterministic = CustomFunction(
@@ -263,7 +263,7 @@ struct CustomFunctionTests {
             isAllowedInMigrations: true
         )
 
-        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT);" + source, functions: [nonDeterministic])
+        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT NOT NULL);" + source, functions: [nonDeterministic])
 
         #expect(messages == [
             "Function 'lower_name' must be deterministic to be used in an index, generated column or CHECK constraint. Set 'deterministic: true' on the function",
@@ -274,8 +274,8 @@ struct CustomFunctionTests {
         "CREATE INDEX idx ON foo (lower_name(bar));",
         "CREATE INDEX idx ON foo (bar) WHERE lower_name(bar) = 'a';",
         "CREATE TABLE baz (qux TEXT GENERATED ALWAYS AS (lower_name('a')));",
-        "CREATE TABLE baz (qux TEXT CHECK (lower_name(qux) = 'a'));",
-        "CREATE TABLE baz (qux TEXT, CHECK (lower_name(qux) = 'a'));",
+        "CREATE TABLE baz (qux TEXT NOT NULL CHECK (lower_name(qux) = 'a'));",
+        "CREATE TABLE baz (qux TEXT NOT NULL, CHECK (lower_name(qux) = 'a'));",
     ])
     func deterministicIsAllowedEverywhere(source: String) {
         let deterministic = CustomFunction(
@@ -286,7 +286,7 @@ struct CustomFunctionTests {
             isAllowedInMigrations: true
         )
 
-        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT);" + source, functions: [deterministic])
+        let messages = migrationDiagnostics("CREATE TABLE foo (bar TEXT NOT NULL);" + source, functions: [deterministic])
 
         #expect(messages.isEmpty)
     }
@@ -316,6 +316,36 @@ struct CustomFunctionTests {
             "Function 'lower_name' cannot be used in migrations since its implementation can change but migrations cannot. Set 'allowInMigrations: true' on the function if it will never change",
             "Function 'lower_name' must be deterministic to be used in an index, generated column or CHECK constraint. Set 'deterministic: true' on the function",
         ])
+    }
+
+    @Test(arguments: [
+        "SELECT levenshtein(bar, 'a') FROM foo;",
+        "SELECT levenshtein(NULL, 'a');",
+        "SELECT levenshtein(nullif(baz, 'a'), 'a') FROM foo;",
+    ])
+    func nullableArgumentForNonOptionalParamIsAnError(source: String) throws {
+        let messages = try queryDiagnostics(source)
+
+        #expect(messages == [
+            "Argument may be NULL but 'levenshtein' expects 'TEXT'. Use 'coalesce' or make the parameter optional ('TEXT?')",
+        ])
+    }
+
+    @Test func nullableArgumentInVariadicTailIsAnError() throws {
+        let messages = try queryDiagnostics("SELECT join_all(1, 'a', bar) FROM foo;")
+        #expect(messages.count == 1)
+        #expect(messages.first?.contains("'join_all' expects 'TEXT'") == true)
+    }
+
+    @Test(arguments: [
+        "SELECT levenshtein(baz, 'a') FROM foo;",
+        "SELECT levenshtein(coalesce(bar, ''), 'a') FROM foo;",
+        "SELECT levenshtein(?, 'a');",
+        "SELECT nullable(bar) FROM foo;",
+        "SELECT nullable(NULL);",
+    ])
+    func nonNullOrOptionalParamsAreAllowed(source: String) throws {
+        #expect(try queryDiagnostics(source).isEmpty)
     }
 
     @Test func defaultDoesNotNeedToBeDeterministic() {
@@ -376,6 +406,16 @@ struct CustomFunctionTests {
             parameterTypes: parameterTypes,
             diagnostics: typeChecker.diagnostics.merging(typeChecker.inferenceState.diagnostics)
         )
+    }
+
+    private func queryDiagnostics(_ source: String) throws -> [String] {
+        var compiler = Compiler()
+        try compiler.schema.add(function: levenshtein)
+        try compiler.schema.add(function: nullable)
+        try compiler.schema.add(function: joinAll)
+        _ = compiler.compile(migration: "CREATE TABLE foo (bar TEXT, baz TEXT NOT NULL);")
+
+        return compiler.compile(queries: source).1.map(\.message)
     }
 
     private func migrationDiagnostics(_ source: String, functions: [CustomFunction]) -> [String] {
