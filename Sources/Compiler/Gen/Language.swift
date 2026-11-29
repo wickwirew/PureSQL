@@ -32,7 +32,8 @@ public protocol Language {
         migrations: [String],
         tables: [GeneratedModel],
         queries: [(String?, [GeneratedQuery])],
-        adapters: [AdapterReference]
+        adapters: [AdapterReference],
+        functions: [CustomFunction]
     ) throws -> String
     
     /// Function to generate a interpolation segment in a string
@@ -57,7 +58,8 @@ extension Language {
             migrations: migrations,
             tables: values.tables,
             queries: values.queries,
-            adapters: values.adapters
+            adapters: values.adapters,
+            functions: Array(schema.functions.values)
         )
     }
     

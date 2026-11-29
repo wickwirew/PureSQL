@@ -53,17 +53,20 @@ struct GenerateCommand: AsyncParsableCommand {
         try await generate(
             language: SwiftLanguage.self,
             options: options,
-            project: project
+            project: project,
+            functions: config.functions ?? []
         )
     }
     
     private func generate<Lang: Language>(
         language: Lang.Type,
         options: GenerationOptions,
-        project: Project
+        project: Project,
+        functions: [CustomFunction]
     ) async throws {
         let driver = Driver()
         await driver.logTimes(time)
+        try await driver.add(functions: functions)
         
         if xcodeDiagnosticReporter {
             await driver.add(reporter: XcodeDiagnosticReporter())

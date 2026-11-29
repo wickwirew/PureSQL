@@ -261,7 +261,9 @@ extension ExprTypeChecker: ExprSyntaxVisitor {
     mutating func visit(_ expr: FunctionExprSyntax) -> Type {
         let argTys = typeCheck(expr.args)
         
-        guard let fn = env.resolve(function: expr.name.value) else {
+        let customFunction = schema.functions[expr.name.value.lowercased()[...]]?.signature
+        
+        guard let fn = customFunction ?? env.resolve(function: expr.name.value) else {
             diagnostics.add(.init("No such function '\(expr.name)' exits", at: expr.location))
             return .error
         }

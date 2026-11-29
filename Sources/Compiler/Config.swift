@@ -16,6 +16,7 @@ public struct Config: Codable {
     public let additionalImports: [String]?
     public let tableNamePattern: String?
     public let isPublic: Bool?
+    public let functions: [CustomFunction]?
     
     enum ConfigError: Error, CustomStringConvertible {
         case invalidURL(String)

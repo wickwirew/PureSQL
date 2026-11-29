@@ -31,8 +31,14 @@ public protocol DatabasePrimitive: RowDecodable {
         into adapter: Adapter
     ) throws(SQLError)
     
+    /// Initialize from a function argument (`sqlite3_value`)
+    init(sqliteValue value: OpaquePointer) throws(SQLError)
+    
     /// Bind self to the statement at the given parameter index
     func bind(to statement: OpaquePointer, at index: Int32) throws(SQLError)
+    
+    /// Sets self as the result of a function call (`sqlite3_context`)
+    func setResult(in context: OpaquePointer)
     
     /// Decode self using the `adapter`
     func decode<Adapter: DatabaseValueAdapter>(
@@ -53,6 +59,18 @@ extension String: DatabasePrimitive {
         }
 
         self = String(cString: ptr)
+    }
+    
+    @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
+        guard sqlite3_value_type(value) != SQLITE_NULL, let ptr = sqlite3_value_text(value) else {
+            throw .unexpectedNil
+        }
+        
+        self = String(cString: ptr)
+    }
+    
+    @inlinable public func setResult(in context: OpaquePointer) {
+        sqlite3_result_text(context, self, -1, SQLITE_TRANSIENT)
     }
 
     @inlinable public func bind(to statement: OpaquePointer, at index: Int32) throws(SQLError) {
@@ -79,6 +97,15 @@ extension Int: DatabasePrimitive {
     @inlinable public init(from cursor: OpaquePointer, at index: Int32) throws(SQLError) {
         self = Int(sqlite3_column_int64(cursor, index))
     }
+    
+    @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
+        guard sqlite3_value_type(value) != SQLITE_NULL else { throw .unexpectedNil }
+        self = Int(sqlite3_value_int64(value))
+    }
+    
+    @inlinable public func setResult(in context: OpaquePointer) {
+        sqlite3_result_int64(context, Int64(self))
+    }
 
     @inlinable public func bind(to statement: OpaquePointer, at index: Int32) throws(SQLError) {
         sqlite3_bind_int64(statement, index, Int64(self))
@@ -103,6 +130,15 @@ extension Int: DatabasePrimitive {
 extension Double: DatabasePrimitive {
     @inlinable public init(from cursor: OpaquePointer, at index: Int32) throws(SQLError) {
         self = sqlite3_column_double(cursor, index)
+    }
+    
+    @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
+        guard sqlite3_value_type(value) != SQLITE_NULL else { throw .unexpectedNil }
+        self = sqlite3_value_double(value)
+    }
+    
+    @inlinable public func setResult(in context: OpaquePointer) {
+        sqlite3_result_double(context, self)
     }
 
     @inlinable public func bind(to statement: OpaquePointer, at index: Int32) throws(SQLError) {
@@ -129,6 +165,24 @@ extension Data: DatabasePrimitive {
     @inlinable public init(from cursor: OpaquePointer, at index: Int32) throws(SQLError) {
         let count = Int(sqlite3_column_bytes(cursor, index))
         self = Data(bytes: sqlite3_column_blob(cursor, index), count: count)
+    }
+    
+    @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
+        guard sqlite3_value_type(value) != SQLITE_NULL else { throw .unexpectedNil }
+        let count = Int(sqlite3_value_bytes(value))
+        
+        guard count > 0, let bytes = sqlite3_value_blob(value) else {
+            self = Data()
+            return
+        }
+        
+        self = Data(bytes: bytes, count: count)
+    }
+    
+    @inlinable public func setResult(in context: OpaquePointer) {
+        withUnsafeBytes {
+            sqlite3_result_blob(context, $0.baseAddress, CInt($0.count), SQLITE_TRANSIENT)
+        }
     }
 
     @inlinable public func bind(to statement: OpaquePointer, at index: Int32) throws(SQLError) {
@@ -159,6 +213,22 @@ extension Optional: DatabasePrimitive where Wrapped: DatabasePrimitive {
             self = nil
         } else {
             self = try Wrapped(from: cursor, at: index)
+        }
+    }
+    
+    @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
+        if sqlite3_value_type(value) == SQLITE_NULL {
+            self = nil
+        } else {
+            self = try Wrapped(sqliteValue: value)
+        }
+    }
+    
+    @inlinable public func setResult(in context: OpaquePointer) {
+        if let value = self {
+            value.setResult(in: context)
+        } else {
+            sqlite3_result_null(context)
         }
     }
 

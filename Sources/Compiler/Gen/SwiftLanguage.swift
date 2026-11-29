@@ -73,7 +73,8 @@ public struct SwiftLanguage: Language {
         migrations: [String],
         tables: [GeneratedModel],
         queries: [(String?, [GeneratedQuery])],
-        adapters: [AdapterReference]
+        adapters: [AdapterReference],
+        functions: [CustomFunction]
     ) throws -> String {
         // Note: For now just going to ignore the `adapters`
         // Kotlin will need that info which is why it exists.
@@ -109,7 +110,7 @@ public struct SwiftLanguage: Language {
             }
         }
         
-        dbStruct(queries: queries, migrations: migrations, adapters: adapters)
+        dbStruct(queries: queries, migrations: migrations, adapters: adapters, functions: functions)
         writer.blankLine()
         
         for query in allQueries {
@@ -185,13 +186,19 @@ public struct SwiftLanguage: Language {
     private func dbStruct(
         queries: [(String?, [GeneratedQuery])],
         migrations: [String],
-        adapters: [AdapterReference]
+        adapters: [AdapterReference],
+        functions: [CustomFunction]
     ) {
         writer.write(line: options.accessModifier, "struct ", options.databaseName, ": Database")
 
         writer.braces {
             writer.write(line: options.accessModifier, "let connection: any PureSQL.Connection")
             self.adapters(adapters: adapters)
+
+            if !functions.isEmpty {
+                writer.blankLine()
+                self.functions(functions)
+            }
 
             // Explicitly generate the memberwise init so it can satisfy the
             // `Database` protocol's `init(connection:adapters:)` requirement at
@@ -275,6 +282,84 @@ public struct SwiftLanguage: Language {
         }
     }
     
+    /// The `Functions` struct the user supplies the implementations through.
+    /// Not generated if there are no functions, `Database` defaults to `NoFunctions`
+    private func functions(_ functions: [CustomFunction]) {
+        writer.write(line: options.accessModifier, "struct Functions: PureSQL.Functions ")
+        writer.braces {
+            for function in functions {
+                writer.write(line: options.accessModifier, "let ", function.name, ": ", closureType(for: function))
+            }
+
+            writer.blankLine()
+            writer.write(line: options.accessModifier, "init(")
+            writer.indented {
+                for (position, function) in functions.positional() {
+                    writer.write(line: function.name, ": @escaping ", closureType(for: function))
+
+                    if !position.isLast {
+                        writer.write(",")
+                    }
+                }
+            }
+            writer.write(line: ") ")
+            writer.braces {
+                for function in functions {
+                    writer.write(line: "self.", function.name, " = ", function.name)
+                }
+            }
+
+            writer.blankLine()
+            writer.write(line: options.accessModifier, "var definitions: [PureSQL.FunctionDefinition] ")
+            writer.braces {
+                writer.write(line: "[")
+                writer.indented {
+                    for function in functions {
+                        definition(for: function)
+                    }
+                }
+                writer.write(line: "]")
+            }
+        }
+    }
+
+    private func definition(for function: CustomFunction) {
+        let argumentCount = function.isVariadic ? "-1" : function.params.count.description
+        let lastIndex = function.params.count - 1
+        let arguments = function.params.indices.map { index in
+            function.isVariadic && index == lastIndex
+                ? "arguments.values(startingAt: \(index))"
+                : "arguments.value(at: \(index))"
+        }
+
+        writer.write(
+            line: "PureSQL.FunctionDefinition(name: \"", function.name,
+            "\", argumentCount: ", argumentCount,
+            ", isDeterministic: ", function.isDeterministic.description,
+            ") { arguments in"
+        )
+        writer.indented {
+            writer.write(line: "try self.", function.name, "(", arguments.joined(separator: ", "), ")")
+        }
+        writer.write(line: "},")
+    }
+
+    private func closureType(for function: CustomFunction) -> String {
+        let lastIndex = function.params.count - 1
+        let params = function.params.enumerated().map { index, param in
+            function.isVariadic && index == lastIndex
+                ? "[\(swiftType(for: param))]"
+                : swiftType(for: param)
+        }
+
+        return "@Sendable (\(params.joined(separator: ", "))) throws -> \(swiftType(for: function.returns))"
+    }
+
+    private func swiftType(for typeName: CustomFunction.TypeName) -> String {
+        let type = builtinType(named: typeName.name[...])
+        return typeName.isOptional ? "\(type)?" : type
+    }
+
     private func queries(name: String, queries: [GeneratedQuery]) {
         writer.write(line: options.accessModifier, "struct ", name, ": PureSQL.ConnectionWrapper, Sendable {")
         writer.indent()

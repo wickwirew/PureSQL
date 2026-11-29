@@ -44,6 +44,22 @@ struct Function: Sendable {
         overloads: [Overload]? = nil,
         check: (@Sendable ([Type], [any ExprSyntax], SourceLocation, inout Diagnostics) -> Void)? = nil
     ) {
+        self.init(
+            params: params,
+            returning: result,
+            variadic: variadic,
+            overloads: overloads,
+            check: check
+        )
+    }
+    
+    init(
+        params: [Type],
+        returning result: Type,
+        variadic: Bool = false,
+        overloads: [Overload]? = nil,
+        check: (@Sendable ([Type], [any ExprSyntax], SourceLocation, inout Diagnostics) -> Void)? = nil
+    ) {
         assert(!(variadic && (overloads?.count ?? 0) > 1), "Cannot have overloads and be variadic")
         
         var genericTypes = params.compactMap(\.typeVariable)

@@ -24,6 +24,8 @@ public actor ConnectionPool: Sendable {
     private let limit: Int
     /// Whether to enforce foreign key constraints on each connection.
     private let foreignKeys: Bool
+    /// User defined functions registered on each connection
+    private let functions: [FunctionDefinition]
     /// Any connections available for use
     private var availableConnections: [RawConnection]
     /// Any caller waiting for a connection
@@ -40,7 +42,8 @@ public actor ConnectionPool: Sendable {
         limit: Int,
         migrations: [String],
         runMigrations: Bool = true,
-        foreignKeys: Bool = true
+        foreignKeys: Bool = true,
+        functions: [FunctionDefinition] = []
     ) throws {
         guard limit > 0 else {
             throw SQLError.poolCannotHaveZeroConnections
@@ -49,9 +52,16 @@ public actor ConnectionPool: Sendable {
         self.path = path
         self.limit = limit
         self.foreignKeys = foreignKeys
+        self.functions = functions
         
         let connection = try SQLiteConnection(path: path)
         self.observer.installHooks(into: connection)
+        
+        // Must be registered before migrations since triggers
+        // and views can call them.
+        for function in functions {
+            try connection.register(function: function)
+        }
         
         // Turn on WAL mode
         try connection.execute(sql: "PRAGMA journal_mode=WAL;")
@@ -144,6 +154,10 @@ public actor ConnectionPool: Sendable {
         // Foreign key enforcement is per connection
         if foreignKeys {
             try connection.execute(sql: "PRAGMA foreign_keys=ON;")
+        }
+
+        for function in functions {
+            try connection.register(function: function)
         }
 
         return connection

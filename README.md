@@ -369,6 +369,40 @@ BLOB AS UUID
 TEXT AS "Todo.ID"
 ```
 
+## Custom Functions
+SQLite lets you define your own functions in Swift and call them from SQL, which is a nice way to share logic between queries.
+Declare each function's signature in the `puresql.yaml` so the compiler can type check calls to it.
+```yaml
+functions:
+  - name: levenshtein
+    params: [TEXT, TEXT]
+    returns: INTEGER
+    # Optional. Same input always gives the same output. Lets SQLite use it in indexes.
+    deterministic: true
+  - name: shout
+    # A trailing `?` makes the value nullable
+    params: [TEXT?]
+    returns: TEXT?
+  - name: join_all
+    params: [TEXT]
+    returns: TEXT
+    # Optional. The last parameter can be repeated, it is passed to Swift as an array.
+    variadic: true
+```
+The names cannot match a builtin SQLite function. The implementations are passed in when opening the database
+through the generated `Functions` struct. They are registered on every connection before migrations run so triggers and views can use them too.
+```swift
+let database = try DB(
+    path: "path/to/db.sqlite",
+    functions: DB.Functions(
+        levenshtein: { a, b in ... },
+        shout: { $0?.uppercased() },
+        join_all: { $0.joined() }
+    )
+)
+```
+> Custom functions are not supported by the `@Database` macro.
+
 ## Dependency Injection
 > TL;DR Avoid the repository pattern, inject queries.
 
@@ -438,8 +472,6 @@ Below are some idea that I would love input on!
 - Support for multiple statements in a single query
 - Kotlin library/generation
   - Generating Kotlin would allow SQLite based apps to basically share their model/data layer
-- User defined functions
-  - SQLite supports custom functions which are a great way to share common logic amongst queries
 - Queries with multiple statements
   - Would allow for easier loading of more complex models that have many joins
   - Want to allow other queries to be called from within the body to help centralize logic.
