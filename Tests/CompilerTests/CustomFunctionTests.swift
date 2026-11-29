@@ -59,6 +59,12 @@ struct CustomFunctionTests {
         #expect(result.diagnostics.isEmpty)
     }
 
+    @Test(arguments: ["join_all(1)", "join_all()"])
+    func variadicWithTooFewArgumentsIsAnError(source: String) throws {
+        let result = try check(source)
+        #expect(!result.diagnostics.isEmpty)
+    }
+
     @Test func unknownFunctionIsStillAnError() throws {
         let result = try check("not_a_function('a')")
         #expect(!result.diagnostics.isEmpty)
