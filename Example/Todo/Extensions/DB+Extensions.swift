@@ -8,9 +8,16 @@
 import Foundation
 
 extension DB {
+    /// Collapses any whitespace, including newlines, down to single spaces
+    private static let functions = Functions(
+        clean_name: { name in
+            name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+    )
+
     init() throws {
         if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" {
-            self = try DB.inMemory()
+            self = try DB.inMemory(functions: DB.functions)
         } else {
             let appSupportURL = try FileManager.default.url(
                 for: .applicationSupportDirectory,
@@ -24,7 +31,7 @@ extension DB {
                 at: directoryURL,
                 withIntermediateDirectories: true
             )
-            self = try DB(url: dbURL, adapters: DB.Adapters())
+            self = try DB(url: dbURL, functions: DB.functions)
         }
     }
 }
