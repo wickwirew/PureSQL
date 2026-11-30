@@ -44,9 +44,10 @@ struct PureSQLPlugin: BuildToolPlugin {
                 "--skip-directory-create",
                 "--xcode-diagnostic-reporter"
             ],
-            inputFiles: sourceFiles?
+            // The config is an input too since it declares the custom functions
+            inputFiles: (sourceFiles?
                 .filter { $0.url.pathExtension == "sql" }
-                .map(\.url) ?? [],
+                .map(\.url) ?? []) + [projectRoot.appending(component: "puresql.yaml")],
             outputFiles: [queries]
         )
     }

@@ -369,6 +369,70 @@ BLOB AS UUID
 TEXT AS "Todo.ID"
 ```
 
+## Custom Functions
+SQLite lets you define your own functions in Swift and call them from SQL, which is a nice way to share logic between queries.
+Declare each function's signature in the `puresql.yaml` so the compiler can type check calls to it.
+```yaml
+functions:
+  - name: slugify
+    params: [TEXT]
+    returns: TEXT
+    # Optional. Same input always gives the same output. Required to use it in an
+    # index, generated column or CHECK constraint.
+    deterministic: true
+    # Optional. Allows it to be called from migrations, see below.
+    allowInMigrations: true
+  - name: shout
+    # A trailing `?` makes the value nullable
+    params: [TEXT?]
+    returns: TEXT?
+  - name: join_all
+    params: [TEXT]
+    returns: TEXT
+    # Optional. The last parameter can be repeated one or more times. It is passed to Swift as a
+    # `VariadicArguments` that only decodes each value when accessed.
+    variadic: true
+```
+The names cannot match a builtin SQLite function. The implementations are passed in when opening the database
+through the generated `Functions` struct, and are registered on every connection.
+```swift
+let database = try DB(
+    path: "path/to/db.sqlite",
+    functions: DB.Functions(
+        slugify: { text in
+            text.lowercased()
+                .split { !$0.isLetter && !$0.isNumber }
+                .joined(separator: "-")
+        },
+        shout: { $0?.uppercased() },
+        join_all: { values in
+            var result = ""
+            try values.forEach { result += $0 }
+            return result
+        }
+    )
+)
+```
+> Custom functions are not supported by the `@Database` macro.
+
+#### NULL Values
+A parameter without a `?` cannot be given anything that might be `NULL`, like a nullable column. That is a
+compile error. Wrap the argument in `coalesce` or make the parameter optional, e.g. `TEXT?`.
+
+At runtime a `NULL` can still sneak in from places the compiler can't know about, like hand written SQL.
+Rather than failing, it follows SQLite's own conversion and passes a default value: `0`, `0.0`, `""` or empty
+`Data`. The same applies when a `NULL` is read from a column into a non optional type. `ANY` has no
+sensible default so it will still throw.
+
+#### Using Functions in Migrations
+By default functions can only be called from queries. A function's implementation can change but migrations cannot.
+A migration that ran with an old version of the function would leave existing users with different data than a fresh
+install, and triggers, views and indexes keep referencing the function forever.
+
+Set `allowInMigrations: true` to opt in. Once a migration uses the function, treat it as frozen. Never change its
+behavior or remove it. If you need different behavior add a new function, e.g. `slugify_v2`, and a new migration.
+Index expressions, generated columns and `CHECK` constraints also require `deterministic: true`.
+
 ## Dependency Injection
 > TL;DR Avoid the repository pattern, inject queries.
 
@@ -438,8 +502,6 @@ Below are some idea that I would love input on!
 - Support for multiple statements in a single query
 - Kotlin library/generation
   - Generating Kotlin would allow SQLite based apps to basically share their model/data layer
-- User defined functions
-  - SQLite supports custom functions which are a great way to share common logic amongst queries
 - Queries with multiple statements
   - Would allow for easier loading of more complex models that have many joins
   - Want to allow other queries to be called from within the body to help centralize logic.

@@ -10,6 +10,9 @@ import Foundation
 /// The base protocol every generated database conforms too.
 public protocol Database: ConnectionWrapper {
     associatedtype Adapters
+    /// The implementations of any user defined functions.
+    /// Defaults to `NoFunctions` when none are declared.
+    associatedtype Functions: PureSQL.Functions = NoFunctions
     
     /// The connection to use
     init(connection: any Connection, adapters: Adapters)
@@ -28,46 +31,37 @@ public extension Database {
     /// Opens a connection pool to the database at the given URL.
     ///
     /// - Parameter url: The url of the database file
-    init(url: URL, adapters: Adapters) throws {
-        self = try Self(path: url.path, adapters: adapters)
+    init(url: URL, adapters: Adapters, functions: Functions) throws {
+        self = try Self(path: url.path, adapters: adapters, functions: functions)
     }
 
     /// Opens a connection pool to the database at the given path.
     ///
     /// - Parameter path: The path of the database file
-    init(path: String, adapters: Adapters) throws {
-        self = try Self(config: DatabaseConfig(path: path), adapters: adapters)
+    init(path: String, adapters: Adapters, functions: Functions) throws {
+        self = try Self(config: DatabaseConfig(path: path), adapters: adapters, functions: functions)
     }
 
     /// Opens a connection pool to the database
     ///
     /// - Parameter config: The configuration specifying any info
     /// needed to open the database.
-    init(config: DatabaseConfig, adapters: Adapters) throws {
-        let connection: any Connection = if let path = config.path {
-            try ConnectionPool(
-                path: path,
-                limit: config.maxConnectionCount,
-                migrations: Self.sanitizedMigrations,
-                runMigrations: config.autoMigrate,
-                foreignKeys: config.foreignKeys
-            )
-        } else {
-            try ConnectionPool(
-                path: ":memory:",
-                limit: 1,
-                migrations: Self.sanitizedMigrations,
-                runMigrations: config.autoMigrate,
-                foreignKeys: config.foreignKeys
-            )
-        }
+    init(config: DatabaseConfig, adapters: Adapters, functions: Functions) throws {
+        let connection = try ConnectionPool(
+            path: config.path ?? ":memory:",
+            limit: config.path == nil ? 1 : config.maxConnectionCount,
+            migrations: Self.sanitizedMigrations,
+            runMigrations: config.autoMigrate,
+            foreignKeys: config.foreignKeys,
+            functions: functions.definitions
+        )
 
         self = Self(connection: connection, adapters: adapters)
     }
 
     /// Creates an in memory database.
-    static func inMemory(adapters: Adapters) throws -> Self {
-        return try Self(config: DatabaseConfig(path: nil), adapters: adapters)
+    static func inMemory(adapters: Adapters, functions: Functions) throws -> Self {
+        return try Self(config: DatabaseConfig(path: nil), adapters: adapters, functions: functions)
     }
     
     /// Runs the migrations up to and including the `maxMigration`.
@@ -85,8 +79,65 @@ public extension Database {
     }
 }
 
+public extension Database where Functions == NoFunctions {
+    /// Opens a connection pool to the database at the given URL.
+    ///
+    /// - Parameter url: The url of the database file
+    init(url: URL, adapters: Adapters) throws {
+        self = try Self(url: url, adapters: adapters, functions: NoFunctions())
+    }
 
-extension Database where Adapters == DefaultAdapters {
+    /// Opens a connection pool to the database at the given path.
+    ///
+    /// - Parameter path: The path of the database file
+    init(path: String, adapters: Adapters) throws {
+        self = try Self(path: path, adapters: adapters, functions: NoFunctions())
+    }
+
+    /// Opens a connection pool to the database
+    ///
+    /// - Parameter config: The configuration specifying any info
+    /// needed to open the database.
+    init(config: DatabaseConfig, adapters: Adapters) throws {
+        self = try Self(config: config, adapters: adapters, functions: NoFunctions())
+    }
+
+    /// Creates an in memory database.
+    static func inMemory(adapters: Adapters) throws -> Self {
+        return try Self(config: DatabaseConfig(path: nil), adapters: adapters)
+    }
+}
+
+public extension Database where Adapters == DefaultAdapters {
+    /// Opens a connection pool to the database at the given URL.
+    ///
+    /// - Parameter url: The url of the database file
+    init(url: URL, functions: Functions) throws {
+        self = try Self(url: url, adapters: DefaultAdapters(), functions: functions)
+    }
+
+    /// Opens a connection pool to the database at the given path.
+    ///
+    /// - Parameter path: The path of the database file
+    init(path: String, functions: Functions) throws {
+        self = try Self(path: path, adapters: DefaultAdapters(), functions: functions)
+    }
+
+    /// Opens a connection pool to the database
+    ///
+    /// - Parameter config: The configuration specifying any info
+    /// needed to open the database.
+    init(config: DatabaseConfig, functions: Functions) throws {
+        self = try Self(config: config, adapters: DefaultAdapters(), functions: functions)
+    }
+
+    /// Creates an in memory database.
+    static func inMemory(functions: Functions) throws -> Self {
+        return try Self(config: DatabaseConfig(path: nil), adapters: DefaultAdapters(), functions: functions)
+    }
+}
+
+extension Database where Adapters == DefaultAdapters, Functions == NoFunctions {
     /// Opens a connection pool to the database at the given URL.
     ///
     /// - Parameter url: The url of the database file

@@ -97,6 +97,27 @@ extension SQLAny: DatabasePrimitive {
         }
     }
 
+    @inlinable public init(sqliteValue value: OpaquePointer) throws(SQLError) {
+        let type = sqlite3_value_type(value)
+        switch type {
+        case SQLITE_TEXT: self = try .string(String(sqliteValue: value))
+        case SQLITE_INTEGER: self = try .int(Int(sqliteValue: value))
+        case SQLITE_FLOAT: self = try .double(Double(sqliteValue: value))
+        case SQLITE_BLOB: self = try .data(Data(sqliteValue: value))
+        case SQLITE_NULL: throw .decodingError("Expected non nil value for `ANY` argument")
+        default: fatalError("Unknown value type code: \(type)")
+        }
+    }
+    
+    @inlinable public func setResult(in context: OpaquePointer) {
+        switch self {
+        case let .string(string): string.setResult(in: context)
+        case let .int(int): int.setResult(in: context)
+        case let .double(double): double.setResult(in: context)
+        case let .data(data): data.setResult(in: context)
+        }
+    }
+    
     @inlinable public func bind(to statement: OpaquePointer, at index: Int32) throws(SQLError) {
         switch self {
         case let .string(string): try string.bind(to: statement, at: index)

@@ -49,6 +49,14 @@ public actor Driver {
         reporters.append(reporter)
     }
     
+    /// Makes the user defined functions callable from SQL.
+    /// Must be called before `compile`
+    public func add(functions: [CustomFunction]) throws {
+        for function in functions {
+            try currentSchema.add(function: function)
+        }
+    }
+    
     public func compile(migrationsPath: Path, queriesPath: Path) async throws {
         try await measure("Compilation") {
             let migrationFiles = try fileSystem.files(atPath: migrationsPath)

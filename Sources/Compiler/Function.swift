@@ -44,6 +44,22 @@ struct Function: Sendable {
         overloads: [Overload]? = nil,
         check: (@Sendable ([Type], [any ExprSyntax], SourceLocation, inout Diagnostics) -> Void)? = nil
     ) {
+        self.init(
+            params: params,
+            returning: result,
+            variadic: variadic,
+            overloads: overloads,
+            check: check
+        )
+    }
+    
+    init(
+        params: [Type],
+        returning result: Type,
+        variadic: Bool = false,
+        overloads: [Overload]? = nil,
+        check: (@Sendable ([Type], [any ExprSyntax], SourceLocation, inout Diagnostics) -> Void)? = nil
+    ) {
         assert(!(variadic && (overloads?.count ?? 0) > 1), "Cannot have overloads and be variadic")
         
         var genericTypes = params.compactMap(\.typeVariable)
@@ -91,19 +107,19 @@ struct Function: Sendable {
         // This is how variadics are handled. If a variadic function is called
         // we extend the signature to match the input count. It is always
         // assumed the last parameter is the variadic.
-        let numberOfArgsToAdd = count - params.count
-        
-        guard count > 0, let last = params.last else {
+        // If there are fewer args than params just return the normal
+        // signature so it fails to unify and reports the bad arity.
+        guard count > params.count, let last = params.last else {
             return TypeScheme(
                 typeVariables: genericTypes,
                 type: .fn(params: params, ret: result)
             )
         }
-        
+
         return TypeScheme(
             typeVariables: genericTypes,
             type: .fn(
-                params: params + (0..<numberOfArgsToAdd).map { _ in last },
+                params: params + Array(repeating: last, count: count - params.count),
                 ret: result
             )
         )

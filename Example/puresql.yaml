@@ -2,3 +2,8 @@ databaseName: DB
 migrations: Todo/Migrations
 queries: Todo/Queries
 
+functions:
+  - name: clean_name
+    params: [TEXT]
+    returns: TEXT
+    deterministic: true

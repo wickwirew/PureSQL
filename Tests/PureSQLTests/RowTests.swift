@@ -35,6 +35,34 @@ struct RowTests {
         }
     }
     
+    @Test func nullForNonOptionalIsADefaultValue() throws {
+        try withCursor {
+            """
+            CREATE TABLE foo (int INTEGER, text TEXT, real REAL, blob BLOB);
+            INSERT INTO foo VALUES (NULL, NULL, NULL, NULL);
+            """
+        } query: {
+            "SELECT * FROM foo"
+        } operation: { cursor in
+            let row = try cursor.nextRow()
+            #expect(try row?.value(at: 0, as: Int.self) == 0)
+            #expect(try row?.value(at: 1, as: String.self) == "")
+            #expect(try row?.value(at: 2, as: Double.self) == 0)
+            #expect(try row?.value(at: 3, as: Data.self) == Data())
+        }
+    }
+
+    @Test func emptyBlobIsEmptyData() throws {
+        try withCursor {
+            "CREATE TABLE foo (blob BLOB); INSERT INTO foo VALUES (x'');"
+        } query: {
+            "SELECT * FROM foo"
+        } operation: { cursor in
+            let row = try cursor.nextRow()
+            #expect(try row?.value(at: 0, as: Data.self) == Data())
+        }
+    }
+
     @Test func valueAtNilValues() throws {
         try withCursor {
             """

@@ -8,6 +8,19 @@
 public struct SwiftLanguage: Language {
     public let options: GenerationOptions
     private var writer = SourceWriter()
+
+    /// Swift keywords that need to be escaped with backticks to be used as an identifier
+    private static let keywords: Set<String> = [
+        "_", "actor", "any", "Any", "as", "associatedtype", "async", "await", "borrowing",
+        "break", "case", "catch", "class", "consume", "consuming", "continue", "copy",
+        "default", "defer", "deinit", "discard", "do", "each", "else", "enum", "extension",
+        "fallthrough", "false", "fileprivate", "for", "func", "guard", "if", "import", "in",
+        "init", "inout", "internal", "is", "let", "macro", "nil", "nonisolated", "open",
+        "operator", "package", "precedencegroup", "private", "Protocol", "protocol", "public",
+        "repeat", "rethrows", "return", "self", "Self", "some", "static", "struct", "subscript",
+        "super", "switch", "throw", "throws", "true", "try", "Type", "typealias", "var",
+        "where", "while",
+    ]
     
     public init(options: GenerationOptions) {
         self.options = options
@@ -73,7 +86,8 @@ public struct SwiftLanguage: Language {
         migrations: [String],
         tables: [GeneratedModel],
         queries: [(String?, [GeneratedQuery])],
-        adapters: [AdapterReference]
+        adapters: [AdapterReference],
+        functions: [CustomFunction]
     ) throws -> String {
         // Note: For now just going to ignore the `adapters`
         // Kotlin will need that info which is why it exists.
@@ -109,7 +123,7 @@ public struct SwiftLanguage: Language {
             }
         }
         
-        dbStruct(queries: queries, migrations: migrations, adapters: adapters)
+        dbStruct(queries: queries, migrations: migrations, adapters: adapters, functions: functions)
         writer.blankLine()
         
         for query in allQueries {
@@ -185,13 +199,19 @@ public struct SwiftLanguage: Language {
     private func dbStruct(
         queries: [(String?, [GeneratedQuery])],
         migrations: [String],
-        adapters: [AdapterReference]
+        adapters: [AdapterReference],
+        functions: [CustomFunction]
     ) {
         writer.write(line: options.accessModifier, "struct ", options.databaseName, ": Database")
 
         writer.braces {
             writer.write(line: options.accessModifier, "let connection: any PureSQL.Connection")
             self.adapters(adapters: adapters)
+
+            if !functions.isEmpty {
+                writer.blankLine()
+                self.functions(functions)
+            }
 
             // Explicitly generate the memberwise init so it can satisfy the
             // `Database` protocol's `init(connection:adapters:)` requirement at
@@ -275,6 +295,76 @@ public struct SwiftLanguage: Language {
         }
     }
     
+    /// The `Functions` struct the user supplies the implementations through.
+    /// Not generated if there are no functions, `Database` defaults to `NoFunctions`
+    private func functions(_ functions: [CustomFunction]) {
+        writer.write(line: options.accessModifier, "struct Functions: PureSQL.Functions ")
+        writer.braces {
+            for function in functions {
+                writer.write(line: options.accessModifier, "let ", identifier(for: function), ": ", closureType(for: function))
+            }
+
+            writer.blankLine()
+            writer.write(line: options.accessModifier, "init(")
+            writer.indented {
+                for (position, function) in functions.positional() {
+                    writer.write(line: identifier(for: function), ": @escaping ", closureType(for: function))
+
+                    if !position.isLast {
+                        writer.write(",")
+                    }
+                }
+            }
+            writer.write(line: ") ")
+            writer.braces {
+                for function in functions {
+                    writer.write(line: "self.", identifier(for: function), " = ", identifier(for: function))
+                }
+            }
+
+            writer.blankLine()
+            writer.write(line: options.accessModifier, "var definitions: [PureSQL.FunctionDefinition] ")
+            writer.braces {
+                writer.write(line: "[")
+                writer.indented {
+                    for function in functions {
+                        definition(for: function)
+                    }
+                }
+                writer.write(line: "]")
+            }
+        }
+    }
+
+    private func definition(for function: CustomFunction) {
+        writer.write(
+            line: "PureSQL.FunctionDefinition(name: \"", function.name,
+            "\", isDeterministic: ", function.isDeterministic.description,
+            ", ", identifier(for: function), "),"
+        )
+    }
+
+    private func closureType(for function: CustomFunction) -> String {
+        let lastIndex = function.params.count - 1
+        let params = function.params.enumerated().map { index, param in
+            function.isVariadic && index == lastIndex
+                ? "borrowing PureSQL.VariadicArguments<\(swiftType(for: param))>"
+                : swiftType(for: param)
+        }
+
+        return "@Sendable (\(params.joined(separator: ", "))) throws -> \(swiftType(for: function.returns))"
+    }
+
+    /// The function's name as a Swift identifier, escaped if it is a keyword
+    private func identifier(for function: CustomFunction) -> String {
+        Self.keywords.contains(function.name) ? "`\(function.name)`" : function.name
+    }
+
+    private func swiftType(for typeName: CustomFunction.TypeName) -> String {
+        let type = builtinType(named: typeName.name[...])
+        return typeName.isOptional ? "\(type)?" : type
+    }
+
     private func queries(name: String, queries: [GeneratedQuery]) {
         writer.write(line: options.accessModifier, "struct ", name, ": PureSQL.ConnectionWrapper, Sendable {")
         writer.indent()

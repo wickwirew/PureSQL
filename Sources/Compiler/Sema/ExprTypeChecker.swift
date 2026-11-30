@@ -24,19 +24,26 @@ struct ExprTypeChecker {
     private(set) var usedTableNames: Set<Substring> = []
     
     private let pragmas: PureSQLPragmas
+    private let context: CompilationContext
+    /// Whether any function called must be deterministic
+    private let requiresDeterministic: Bool
     
     init(
         inferenceState: InferenceState,
         env: Environment,
         schema: Schema,
         ctes: [Substring: Table],
-        pragmas: PureSQLPragmas
+        pragmas: PureSQLPragmas,
+        context: CompilationContext,
+        requiresDeterministic: Bool = false
     ) {
         self.inferenceState = inferenceState
         self.env = env
         self.schema = schema
         self.ctes = ctes
         self.pragmas = pragmas
+        self.context = context
+        self.requiresDeterministic = requiresDeterministic
     }
 
     mutating func typeCheck(_ expr: any ExprSyntax) -> Type {
@@ -60,7 +67,9 @@ struct ExprTypeChecker {
             schema: schema,
             ctes: ctes,
             inferenceState: inferenceState,
-            pragmas: pragmas
+            pragmas: pragmas,
+            context: context,
+            requiresDeterministic: requiresDeterministic
         )
         let signature = typeChecker.signature(for: select)
         let type: Type = .row(.fixed(signature.output.allColumns.map(\.value.type)))
@@ -261,7 +270,18 @@ extension ExprTypeChecker: ExprSyntaxVisitor {
     mutating func visit(_ expr: FunctionExprSyntax) -> Type {
         let argTys = typeCheck(expr.args)
         
-        guard let fn = env.resolve(function: expr.name.value) else {
+        let customFunction = schema.functions[expr.name.value.lowercased()[...]]
+        
+        if let customFunction {
+            diagnostics.merge(customFunction.usageDiagnostics(
+                in: context,
+                requiresDeterministic: requiresDeterministic,
+                at: expr.name.location
+            ))
+            diagnostics.merge(customFunction.nullabilityDiagnostics(arguments: expr.args, types: argTys))
+        }
+        
+        guard let fn = customFunction?.signature ?? env.resolve(function: expr.name.value) else {
             diagnostics.add(.init("No such function '\(expr.name)' exits", at: expr.location))
             return .error
         }
