@@ -71,8 +71,16 @@ extension Language {
         queries: [(String?, [GeneratedQuery])],
         adapters: [AdapterReference]
     ) {
-        let tables = Dictionary(schema.tables.map { ($0.key.name, model(for: $0.value)) }, uniquingKeysWith: { $1 })
-        let queries = queries.map { ($0.map { "\($0)Queries" }, $1.map { query(for: $0, tables: tables) }) }
+        let tables = try Dictionary(schema.tables.map { ($0.key.name, try model(for: $0.value)) }, uniquingKeysWith: { $1 })
+        if options.camelCaseIdentifiers {
+            var names: Set<String> = []
+            for table in tables.values where !names.insert(table.name).inserted {
+                throw IdentifierCollision(name: table.name)
+            }
+        }
+        let queries = try queries.map { group, statements in
+            (group.map { "\($0)Queries" }, try statements.map { try query(for: $0, tables: tables) })
+        }
         
         let builtinAdapters = builtinAdapterTypes
             .map { adapterReference(name: $0, typeName: $0) }
@@ -96,13 +104,13 @@ extension Language {
     private func query(
         for statement: Statement,
         tables: [Substring: GeneratedModel]
-    ) -> GeneratedQuery {
+    ) throws -> GeneratedQuery {
         guard let definition = statement.definition else {
             fatalError("Upstream error should have caught this")
         }
         
-        let input = inputTypeIfNeeded(statement: statement, definition: definition)
-        let output = outputTypeIfNeeded(statement: statement, definition: definition, tables: tables)
+        let input = try inputTypeIfNeeded(statement: statement, definition: definition)
+        let output = try outputTypeIfNeeded(statement: statement, definition: definition, tables: tables)
         
         // Join the source segments together inserting the code to assemble the
         // question marks for any input.
@@ -112,7 +120,7 @@ extension Language {
                 return text.description
             case let .rowParam(param):
                 let qs = interpolatedQuestionMarks(
-                    for: statement.parameters.count > 1 ? "input.\(param.name)" : "input"
+                    for: statement.parameters.count > 1 ? "input.\(options.fieldName(param.name))" : "input"
                 )
                 return "(\(qs))"
             }
@@ -189,13 +197,15 @@ extension Language {
         return result
     }
     
-    private func model(for table: Table) -> GeneratedModel {
-        var name = table.name.name.capitalizedFirst
+    private func model(for table: Table) throws -> GeneratedModel {
+        let sqlName = table.name.name.description
+        var name = (options.camelCaseIdentifiers ? sqlName.camelCased : sqlName).capitalizedFirst
         if let pattern = options.tableNamePattern {
             name = String(format: pattern, name)
         }
-        return GeneratedModel(
-            name: name,
+        return try GeneratedModel(
+            options: options,
+            name: options.camelCaseIdentifiers ? SwiftLanguage.escapedIdentifier(name) : name,
             fields: table.columns.reduce(into: [:]) { fields, column in
                 let name = column.key.description
                 let type = column.value.type
@@ -245,7 +255,7 @@ extension Language {
     private func inputTypeIfNeeded(
         statement: Statement,
         definition: Definition
-    ) -> GenerationType {
+    ) throws -> GenerationType {
         guard let firstParameter = statement.parameters.first else { return .void }
         
         guard statement.parameters.count > 1 else {
@@ -254,7 +264,8 @@ extension Language {
         
         let inputTypeName = definition.input?.description ?? "\(definition.name.capitalizedFirst)Input"
         
-        let model = GeneratedModel(
+        let model = try GeneratedModel(
+            options: options,
             name: inputTypeName,
             fields: statement.parameters.reduce(into: [:]) { fields, parameter in
                 fields[parameter.name] = field(named: parameter.name, with: parameter.type)
@@ -270,7 +281,7 @@ extension Language {
         statement: Statement,
         definition: Definition,
         tables: [Substring: GeneratedModel]
-    ) -> GenerationType {
+    ) throws -> GenerationType {
         guard let firstResultColumns = statement.resultColumns.chunks.first else { return .void }
         
         // Will return an array if it returns many or optional if its a single result
@@ -302,7 +313,8 @@ extension Language {
         
         let outputTypeName = definition.output?.description ?? "\(definition.name.capitalizedFirst)Output"
         
-        let model = GeneratedModel(
+        let model = try GeneratedModel(
+            options: options,
             name: outputTypeName,
             fields: statement.resultColumns.chunks.reduce(into: [:]) { fields, chunk in
                 if let tableName = chunk.table, let table = tables[tableName] {
@@ -376,25 +388,38 @@ public struct GenerationOptions: Sendable {
     public var tableNamePattern: String?
     /// Whether the generated declarations should be marked `public`.
     public var isPublic: Bool
+    /// Convert snake-case SQL names in generated Swift identifiers only.
+    public var camelCaseIdentifiers: Bool
 
     public init(
         databaseName: String,
         imports: [String] = [],
         createDirectoryIfNeeded: Bool = true,
         tableNamePattern: String? = nil,
-        isPublic: Bool = false
+        isPublic: Bool = false,
+        camelCaseIdentifiers: Bool = false
     ) {
         self.databaseName = databaseName
         self.imports = imports
         self.createDirectoryIfNeeded = createDirectoryIfNeeded
         self.tableNamePattern = tableNamePattern
         self.isPublic = isPublic
+        self.camelCaseIdentifiers = camelCaseIdentifiers
+    }
+
+    fileprivate func fieldName(_ name: String) -> String {
+        camelCaseIdentifiers ? SwiftLanguage.escapedIdentifier(name.camelCased) : name
     }
 
     /// The access modifier for all generated declarations
     var accessModifier: String {
         isPublic ? "public " : ""
     }
+}
+
+struct IdentifierCollision: Error, CustomStringConvertible {
+    let name: String
+    var description: String { "Multiple SQL names map to the Swift identifier '\(name)'." }
 }
 
 public struct GeneratedModel: Equatable {
@@ -407,13 +432,26 @@ public struct GeneratedModel: Equatable {
     let requiresAdapters: Bool
     
     init(
+        options: GenerationOptions,
         name: String,
         fields: OrderedDictionary<String, GeneratedField>,
         isTable: Bool,
         nonOptionalIndices: [Int]
-    ) {
+    ) throws {
         self.name = name
-        self.fields = fields
+        if options.camelCaseIdentifiers {
+            var mapped: OrderedDictionary<String, GeneratedField> = [:]
+            for field in fields.values {
+                let key = options.fieldName(field.name)
+                guard mapped[key] == nil else {
+                    throw IdentifierCollision(name: key)
+                }
+                mapped[key] = GeneratedField(name: key, type: field.type, typeName: field.typeName)
+            }
+            self.fields = mapped
+        } else {
+            self.fields = fields
+        }
         self.isTable = isTable
         self.nonOptionalIndices = nonOptionalIndices
         self.requiresAdapters = fields.contains{ $0.value.type.requiresAdapters }

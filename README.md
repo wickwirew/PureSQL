@@ -183,7 +183,15 @@ queries: Sources/Queries
 output: Sources/Queries.swift
 # If true all generated declarations are marked as `public`
 isPublic: true
+# Convert snake_case table and column names to Swift names (default: false)
+camelCaseIdentifiers: true
 ```
+
+With `camelCaseIdentifiers`, a table named `user_profile` generates `UserProfile`,
+and `display_name` becomes `displayName` in rows and query arguments. The table
+name pattern is applied after conversion. SQL text and the table names used for
+observation don't change. If two names would produce the same Swift type or
+field, generation reports a collision rather than dropping one.
 
 Optionally, this can be generated automatically via the cli by running the run the following command:
 ```
