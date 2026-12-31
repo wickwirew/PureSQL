@@ -357,7 +357,11 @@ public struct SwiftLanguage: Language {
 
     /// The function's name as a Swift identifier, escaped if it is a keyword
     private func identifier(for function: CustomFunction) -> String {
-        Self.keywords.contains(function.name) ? "`\(function.name)`" : function.name
+        Self.escapedIdentifier(function.name)
+    }
+
+    static func escapedIdentifier(_ name: String) -> String {
+        keywords.contains(name) ? "`\(name)`" : name
     }
 
     private func swiftType(for typeName: CustomFunction.TypeName) -> String {

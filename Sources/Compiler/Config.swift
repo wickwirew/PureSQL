@@ -15,6 +15,7 @@ public struct Config: Codable {
     public let databaseName: String?
     public let additionalImports: [String]?
     public let tableNamePattern: String?
+    public let camelCaseIdentifiers: Bool?
     public let isPublic: Bool?
     public let functions: [CustomFunction]?
     

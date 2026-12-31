@@ -47,7 +47,8 @@ struct GenerateCommand: AsyncParsableCommand {
             imports: config.additionalImports ?? [],
             createDirectoryIfNeeded: !skipDirectoryCreate,
             tableNamePattern: config.tableNamePattern,
-            isPublic: config.isPublic ?? false
+            isPublic: config.isPublic ?? false,
+            camelCaseIdentifiers: config.camelCaseIdentifiers ?? false
         )
         
         try await generate(
